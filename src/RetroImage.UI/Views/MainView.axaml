@@ -1,0 +1,347 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vm="using:RetroImage.UI.ViewModels"
+             xmlns:dlg="using:RetroImage.UI.ViewModels.Dialogs"
+             xmlns:geo="using:RetroImage.Core.Geometry"
+             mc:Ignorable="d" d:DesignWidth="1100" d:DesignHeight="700"
+             x:Class="RetroImage.UI.Views.MainView"
+             x:DataType="vm:MainViewModel"
+             DragDrop.AllowDrop="True">
+    <Design.DataContext>
+        <vm:MainViewModel />
+    </Design.DataContext>
+
+    <UserControl.KeyBindings>
+        <KeyBinding Gesture="Ctrl+N" Command="{Binding NewDiskCommand}" />
+        <KeyBinding Gesture="Ctrl+O" Command="{Binding OpenCommand}" />
+        <KeyBinding Gesture="Ctrl+S" Command="{Binding SaveCommand}" />
+        <KeyBinding Gesture="Ctrl+Shift+S" Command="{Binding SaveAsCommand}" />
+    </UserControl.KeyBindings>
+
+    <UserControl.Styles>
+        <Style Selector="Button.tool">
+            <Setter Property="Padding" Value="10,5" />
+            <Setter Property="Margin" Value="0,0,4,0" />
+        </Style>
+        <Style Selector="TextBlock.mono">
+            <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, Menlo, monospace" />
+        </Style>
+        <Style Selector="Border.separator">
+            <Setter Property="Width" Value="1" />
+            <Setter Property="Margin" Value="6,4" />
+            <Setter Property="Background" Value="{DynamicResource SystemControlForegroundBaseLowBrush}" />
+        </Style>
+        <Style Selector="TextBlock.heading">
+            <Setter Property="FontSize" Value="18" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+    </UserControl.Styles>
+
+    <Grid RowDefinitions="Auto,*,Auto">
+        <!-- Toolbar -->
+        <Border Grid.Row="0" Padding="8,6" BorderThickness="0,0,0,1"
+                BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
+            <WrapPanel Orientation="Horizontal">
+                <Button Classes="tool" Content="New disk…" Command="{Binding NewDiskCommand}" ToolTip.Tip="Create a blank formatted disk (Ctrl+N)" />
+                <Button Classes="tool" Content="From files…" Command="{Binding CreateFromFilesCommand}" ToolTip.Tip="Create a disk containing files or a folder" />
+                <Button Classes="tool" Content="Open…" Command="{Binding OpenCommand}" ToolTip.Tip="Open a disk image (Ctrl+O)" />
+                <Button Classes="tool" Content="Save" Command="{Binding SaveCommand}" ToolTip.Tip="Save (Ctrl+S)" />
+                <Button Classes="tool" Content="Save as…" Command="{Binding SaveAsCommand}" ToolTip.Tip="Save as a raw .img/.ima/.vfd image (Ctrl+Shift+S)" />
+                <Button Classes="tool" Content="Close" Command="{Binding CloseCommand}" />
+                <Border Classes="separator" />
+                <Button Classes="tool" Content="Format…" Command="{Binding FormatCommand}" ToolTip.Tip="Erase and format the disk, optionally changing its size" />
+            </WrapPanel>
+        </Border>
+
+        <!-- Welcome screen -->
+        <StackPanel Grid.Row="1" IsVisible="{Binding !HasDocument}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16" MaxWidth="520">
+            <TextBlock Text="RetroImage" FontSize="32" FontWeight="Bold" HorizontalAlignment="Center" />
+            <TextBlock Text="Create, edit and repair floppy disk images for DOS PCs, emulators and Gotek drives."
+                       TextWrapping="Wrap" TextAlignment="Center" Opacity="0.8" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8">
+                <Button Content="New blank disk" Command="{Binding NewDiskCommand}" Padding="16,10" />
+                <Button Content="Disk from files" Command="{Binding CreateFromFilesCommand}" Padding="16,10" />
+                <Button Content="Open image" Command="{Binding OpenCommand}" Padding="16,10" Classes="accent" />
+            </StackPanel>
+            <TextBlock Text="Or drop an image file (.img .ima .vfd .flp .dsk .imd) — or files to put on a new disk — anywhere in this window."
+                       TextWrapping="Wrap" TextAlignment="Center" Opacity="0.6" FontSize="12" />
+        </StackPanel>
+
+        <!-- Document -->
+        <TabControl Grid.Row="1" IsVisible="{Binding HasDocument}" SelectedIndex="{Binding SelectedTab}" Padding="0">
+            <TabItem Header="Files">
+                <Grid ColumnDefinitions="240,4,*" IsVisible="{Binding HasFileSystem}">
+                    <TreeView Grid.Column="0" ItemsSource="{Binding Browser.Folders}" SelectedItem="{Binding Browser.SelectedFolder}">
+                        <TreeView.ItemTemplate>
+                            <TreeDataTemplate DataType="vm:FolderNodeViewModel" ItemsSource="{Binding Children}">
+                                <TextBlock Text="{Binding Name}" />
+                            </TreeDataTemplate>
+                        </TreeView.ItemTemplate>
+                        <TreeView.Styles>
+                            <Style Selector="TreeViewItem" x:DataType="vm:FolderNodeViewModel">
+                                <Setter Property="IsExpanded" Value="{Binding IsExpanded}" />
+                            </Style>
+                        </TreeView.Styles>
+                    </TreeView>
+                    <GridSplitter Grid.Column="1" ResizeDirection="Columns" Background="{DynamicResource SystemControlForegroundBaseLowBrush}" />
+                    <DockPanel Grid.Column="2">
+                        <Border DockPanel.Dock="Top" Padding="8,6">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Left" Content="↑ Up" Command="{Binding Browser.UpCommand}" Margin="0,0,8,0" />
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding Browser.ItemsSummary}" VerticalAlignment="Center" Opacity="0.7" />
+                                <TextBlock Text="{Binding Browser.CurrentPath}" Classes="mono" VerticalAlignment="Center" />
+                            </DockPanel>
+                        </Border>
+                        <WrapPanel DockPanel.Dock="Top" Margin="8,0,8,6">
+                            <Button Classes="tool" Content="Add files…" Command="{Binding Browser.AddFilesCommand}" />
+                            <Button Classes="tool" Content="Add folder…" Command="{Binding Browser.AddFolderCommand}" />
+                            <Button Classes="tool" Content="Extract…" Command="{Binding Browser.ExtractCommand}" ToolTip.Tip="Save the selected items (or everything in this folder) to your computer" />
+                            <Border Classes="separator" />
+                            <Button Classes="tool" Content="New folder" Command="{Binding Browser.NewFolderCommand}" />
+                            <Button Classes="tool" Content="Rename" Command="{Binding Browser.RenameCommand}" ToolTip.Tip="F2" />
+                            <Button Classes="tool" Content="Delete" Command="{Binding Browser.DeleteCommand}" ToolTip.Tip="Del" />
+                            <Button Classes="tool" Content="Properties" Command="{Binding Browser.PropertiesCommand}" ToolTip.Tip="Attributes and date (Alt+Enter)" />
+                        </WrapPanel>
+                        <DataGrid x:Name="FileGrid" ItemsSource="{Binding Browser.Items}" SelectionMode="Extended"
+                                  IsReadOnly="True" CanUserResizeColumns="True" CanUserSortColumns="True"
+                                  GridLinesVisibility="None" HeadersVisibility="Column">
+                            <DataGrid.KeyBindings>
+                                <KeyBinding Gesture="Delete" Command="{Binding Browser.DeleteCommand}" />
+                                <KeyBinding Gesture="F2" Command="{Binding Browser.RenameCommand}" />
+                                <KeyBinding Gesture="Alt+Enter" Command="{Binding Browser.PropertiesCommand}" />
+                                <KeyBinding Gesture="Back" Command="{Binding Browser.UpCommand}" />
+                            </DataGrid.KeyBindings>
+                            <DataGrid.ContextMenu>
+                                <ContextMenu>
+                                    <MenuItem Header="Extract…" Command="{Binding Browser.ExtractCommand}" />
+                                    <MenuItem Header="Rename" Command="{Binding Browser.RenameCommand}" InputGesture="F2" />
+                                    <MenuItem Header="Delete" Command="{Binding Browser.DeleteCommand}" InputGesture="Delete" />
+                                    <MenuItem Header="Properties" Command="{Binding Browser.PropertiesCommand}" />
+                                    <Separator />
+                                    <MenuItem Header="New folder" Command="{Binding Browser.NewFolderCommand}" />
+                                    <MenuItem Header="Show in sector view" Command="{Binding Browser.ShowInSectorsCommand}" />
+                                </ContextMenu>
+                            </DataGrid.ContextMenu>
+                            <DataGrid.Columns>
+                                <DataGridTemplateColumn Header="Name" Width="2*" SortMemberPath="Name">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate DataType="vm:FileItemViewModel">
+                                            <StackPanel Orientation="Horizontal" Spacing="6" Margin="8,0" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Icon}" />
+                                                <TextBlock Text="{Binding Name}" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                                <DataGridTextColumn Header="Size" x:DataType="vm:FileItemViewModel" Binding="{Binding SizeText}" SortMemberPath="SortSize" Width="110" />
+                                <DataGridTextColumn Header="Modified" x:DataType="vm:FileItemViewModel" Binding="{Binding ModifiedText}" SortMemberPath="SortModified" Width="140" />
+                                <DataGridTextColumn Header="Attr" x:DataType="vm:FileItemViewModel" Binding="{Binding AttributesText}" Width="70" FontFamily="Cascadia Mono, Consolas, Menlo, monospace" />
+                                <DataGridTextColumn Header="8.3 name" x:DataType="vm:FileItemViewModel" Binding="{Binding ShortName}" Width="130" FontFamily="Cascadia Mono, Consolas, Menlo, monospace" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+                </Grid>
+            </TabItem>
+
+            <TabItem Header="Disk info">
+                <DockPanel Margin="12">
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="6" Margin="0,0,0,8" IsVisible="{Binding HasFileSystem}">
+                        <Button Content="Change volume label…" Command="{Binding Info.ChangeLabelCommand}" />
+                        <Button Content="Toggle long file names" Command="{Binding Info.ToggleLongNamesCommand}"
+                                ToolTip.Tip="Turn off for disks used with DOS before Windows 95: new files then get 8.3 names only." />
+                    </StackPanel>
+                    <DataGrid ItemsSource="{Binding Info.Rows}" IsReadOnly="True" GridLinesVisibility="Horizontal" HeadersVisibility="Column" CanUserSortColumns="False">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Section" x:DataType="vm:InfoRow" Binding="{Binding Group}" Width="160" />
+                            <DataGridTextColumn Header="Property" x:DataType="vm:InfoRow" Binding="{Binding Name}" Width="180" />
+                            <DataGridTextColumn Header="Value" x:DataType="vm:InfoRow" Binding="{Binding Value}" Width="*" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+
+            <TabItem Header="Check disk">
+                <DockPanel Margin="12">
+                    <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="0,0,0,8">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Button Content="Check now" Command="{Binding Check.RunCheckCommand}" Classes="accent" />
+                            <Button Content="Repair all" Command="{Binding Check.RepairAllCommand}" IsVisible="{Binding Check.HasRun}"
+                                    ToolTip.Tip="Apply the first suggested repair for every problem" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding Check.Summary}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <ScrollViewer>
+                        <ItemsControl ItemsSource="{Binding Check.Findings}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="vm:FindingViewModel">
+                                    <Border Margin="0,0,0,6" Padding="10" CornerRadius="4" BorderThickness="1"
+                                            BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
+                                        <Grid ColumnDefinitions="Auto,*">
+                                            <TextBlock Text="{Binding SeverityIcon}" FontSize="16" Margin="0,0,10,0" VerticalAlignment="Top" />
+                                            <StackPanel Grid.Column="1" Spacing="4">
+                                                <TextBlock Text="{Binding Message}" TextWrapping="Wrap" />
+                                                <StackPanel Orientation="Horizontal" Spacing="12" Opacity="0.65">
+                                                    <TextBlock Text="{Binding Code}" FontSize="11" Classes="mono" />
+                                                    <TextBlock Text="{Binding Location}" FontSize="11" IsVisible="{Binding HasLocation}" />
+                                                </StackPanel>
+                                                <ItemsControl ItemsSource="{Binding Repairs}" IsVisible="{Binding HasRepairs}">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate>
+                                                            <WrapPanel />
+                                                        </ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate DataType="vm:RepairViewModel">
+                                                            <Button Content="{Binding Label}" Command="{Binding ApplyCommand}" CommandParameter="{Binding Action}"
+                                                                    ToolTip.Tip="{Binding Description}" Margin="0,4,6,0" />
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </DockPanel>
+            </TabItem>
+
+            <TabItem Header="Sectors">
+                <DockPanel Margin="12">
+                    <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <Button Classes="tool" Content="⏮" Command="{Binding Sectors.FirstCommand}" ToolTip.Tip="First sector" />
+                        <Button Classes="tool" Content="◀" Command="{Binding Sectors.PreviousCommand}" ToolTip.Tip="Previous sector" />
+                        <Button Classes="tool" Content="▶" Command="{Binding Sectors.NextCommand}" ToolTip.Tip="Next sector" />
+                        <Button Classes="tool" Content="⏭" Command="{Binding Sectors.LastCommand}" ToolTip.Tip="Last sector" />
+                        <Border Classes="separator" />
+                        <Button Classes="tool" Content="FAT" Command="{Binding Sectors.GoToFatCommand}" />
+                        <Button Classes="tool" Content="Root dir" Command="{Binding Sectors.GoToRootCommand}" />
+                        <Button Classes="tool" Content="Data" Command="{Binding Sectors.GoToDataCommand}" />
+                        <Border Classes="separator" />
+                        <TextBox Text="{Binding Sectors.GoToText}" Width="140" Watermark="123 · c45 · 10/1/5"
+                                 ToolTip.Tip="Sector number, c + cluster number, or cylinder/head/sector">
+                            <TextBox.KeyBindings>
+                                <KeyBinding Gesture="Enter" Command="{Binding Sectors.GoToCommand}" />
+                            </TextBox.KeyBindings>
+                        </TextBox>
+                        <Button Classes="tool" Content="Go" Command="{Binding Sectors.GoToCommand}" Margin="4,0,0,0" />
+                    </WrapPanel>
+                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8" Spacing="2">
+                        <TextBlock Text="{Binding Sectors.PositionText}" Classes="mono" />
+                        <TextBlock Text="{Binding Sectors.Description}" FontWeight="SemiBold" />
+                    </StackPanel>
+                    <ScrollViewer HorizontalScrollBarVisibility="Auto">
+                        <SelectableTextBlock Text="{Binding Sectors.HexText}" Classes="mono" FontSize="13" />
+                    </ScrollViewer>
+                </DockPanel>
+            </TabItem>
+        </TabControl>
+
+        <!-- Status bar -->
+        <Border Grid.Row="2" Padding="8,4" BorderThickness="0,1,0,0"
+                BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasFileSystem}">
+                    <ProgressBar Minimum="0" Maximum="100" Value="{Binding UsedPercent}" Width="140" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding SpaceText}" VerticalAlignment="Center" FontSize="12" />
+                </StackPanel>
+                <TextBlock Text="{Binding Status}" VerticalAlignment="Center" FontSize="12" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+        </Border>
+
+        <!-- Modal dialog overlay -->
+        <Border Grid.RowSpan="3" IsVisible="{Binding Dialog, Converter={x:Static ObjectConverters.IsNotNull}}" Background="#80000000">
+            <Border HorizontalAlignment="Center" VerticalAlignment="Center" MinWidth="380" MaxWidth="560" Margin="16"
+                    Padding="20" CornerRadius="8" Background="{DynamicResource SystemControlBackgroundAltHighBrush}"
+                    BoxShadow="0 8 32 0 #60000000">
+                <StackPanel Spacing="14">
+                    <TextBlock Text="{Binding Dialog.Title, FallbackValue=''}" Classes="heading" TextWrapping="Wrap" />
+                    <ContentControl Content="{Binding Dialog}">
+                        <ContentControl.DataTemplates>
+                            <DataTemplate DataType="dlg:MessageDialogViewModel">
+                                <ScrollViewer MaxHeight="400">
+                                    <SelectableTextBlock Text="{Binding Message}" TextWrapping="Wrap" />
+                                </ScrollViewer>
+                            </DataTemplate>
+                            <DataTemplate DataType="dlg:ConfirmDialogViewModel">
+                                <TextBlock Text="{Binding Message}" TextWrapping="Wrap" />
+                            </DataTemplate>
+                            <DataTemplate DataType="dlg:InputDialogViewModel">
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="{Binding Prompt}" TextWrapping="Wrap" />
+                                    <TextBox Text="{Binding Text}" x:Name="InputBox" />
+                                </StackPanel>
+                            </DataTemplate>
+                            <DataTemplate DataType="dlg:NewDiskDialogViewModel">
+                                <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="8">
+                                    <TextBlock Grid.Row="0" Text="Format" VerticalAlignment="Center" />
+                                    <ComboBox Grid.Row="0" Grid.Column="1" ItemsSource="{Binding Formats}" SelectedItem="{Binding SelectedFormat}" HorizontalAlignment="Stretch">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate DataType="geo:FloppyFormat">
+                                                <TextBlock Text="{Binding Name}" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                    <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Spacing="6" IsVisible="{Binding IsCustom}">
+                                        <NumericUpDown Value="{Binding Cylinders}" Minimum="1" Maximum="255" Width="110" FormatString="0" ToolTip.Tip="Cylinders" />
+                                        <NumericUpDown Value="{Binding Heads}" Minimum="1" Maximum="2" Width="90" FormatString="0" ToolTip.Tip="Heads" />
+                                        <NumericUpDown Value="{Binding SectorsPerTrack}" Minimum="1" Maximum="63" Width="100" FormatString="0" ToolTip.Tip="Sectors per track" />
+                                        <NumericUpDown Value="{Binding RootEntries}" Minimum="16" Maximum="512" Increment="16" Width="110" FormatString="0" ToolTip.Tip="Root directory entries" />
+                                    </StackPanel>
+                                    <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding FormatDetails}" TextWrapping="Wrap" FontSize="12" Opacity="0.7" />
+                                    <TextBlock Grid.Row="3" Text="Volume label" VerticalAlignment="Center" />
+                                    <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding Label}" MaxLength="11" Watermark="(none)" />
+                                    <TextBlock Grid.Row="4" Text="OEM name" VerticalAlignment="Center" />
+                                    <TextBox Grid.Row="4" Grid.Column="1" Text="{Binding OemName}" MaxLength="8"
+                                             ToolTip.Tip="Shown in the boot sector. Some old software expects MSDOS5.0 or IBM  3.3" />
+                                    <CheckBox Grid.Row="5" Grid.Column="1" IsChecked="{Binding WriteBootCode}" Content="Write boot code (shows 'Non-system disk' when booted)" />
+                                    <CheckBox Grid.Row="6" Grid.Column="1" IsChecked="{Binding UseLongNames}" Content="Use long file names (Windows 95+); off = 8.3 names only" />
+                                    <CheckBox Grid.Row="7" Grid.Column="1" IsChecked="{Binding Quick}" IsVisible="{Binding ShowQuick}" Content="Quick format (do not wipe the data area)" />
+                                </Grid>
+                            </DataTemplate>
+                            <DataTemplate DataType="dlg:PropertiesDialogViewModel">
+                                <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="8">
+                                    <TextBlock Grid.Row="0" Text="Type" Opacity="0.7" />
+                                    <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Kind}" />
+                                    <TextBlock Grid.Row="1" Text="8.3 name" Opacity="0.7" />
+                                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Entry.ShortName}" Classes="mono" />
+                                    <TextBlock Grid.Row="2" Text="Size" Opacity="0.7" />
+                                    <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding SizeText}" />
+                                    <TextBlock Grid.Row="3" Text="Created" Opacity="0.7" />
+                                    <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding CreatedText}" />
+                                    <TextBlock Grid.Row="4" Text="Clusters" Opacity="0.7" />
+                                    <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding Clusters}" TextWrapping="Wrap" />
+                                    <TextBlock Grid.Row="5" Text="Attributes" VerticalAlignment="Center" />
+                                    <WrapPanel Grid.Row="5" Grid.Column="1">
+                                        <CheckBox IsChecked="{Binding ReadOnly}" Content="Read-only" Margin="0,0,12,0" />
+                                        <CheckBox IsChecked="{Binding Hidden}" Content="Hidden" Margin="0,0,12,0" />
+                                        <CheckBox IsChecked="{Binding System}" Content="System" Margin="0,0,12,0" />
+                                        <CheckBox IsChecked="{Binding Archive}" Content="Archive" />
+                                    </WrapPanel>
+                                    <TextBlock Grid.Row="6" Text="Modified" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Row="6" Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                        <CalendarDatePicker SelectedDate="{Binding ModifiedDate, Mode=TwoWay}" Width="150" />
+                                        <TimePicker SelectedTime="{Binding ModifiedTime}" ClockIdentifier="24HourClock" />
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ContentControl.DataTemplates>
+                    </ContentControl>
+                    <TextBlock Text="{Binding Dialog.Error, FallbackValue=''}" Foreground="#E05050" TextWrapping="Wrap"
+                               IsVisible="{Binding Dialog.Error, Converter={x:Static StringConverters.IsNotNullOrEmpty}, FallbackValue=False}" />
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                        <Button Content="{Binding Dialog.AcceptText, FallbackValue=OK}" Command="{Binding Dialog.AcceptCommand, FallbackValue={x:Null}}" Classes="accent" IsDefault="True" MinWidth="90" />
+                        <Button Content="{Binding Dialog.CancelText, FallbackValue=Cancel}" Command="{Binding Dialog.CancelCommand, FallbackValue={x:Null}}" IsCancel="True" MinWidth="90"
+                                IsVisible="{Binding Dialog.ShowCancel, FallbackValue=False}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Border>
+
+        <!-- Busy indicator -->
+        <ProgressBar Grid.Row="0" VerticalAlignment="Bottom" IsIndeterminate="True" IsVisible="{Binding IsBusy}" Height="2" MinHeight="2" />
+    </Grid>
+</UserControl>

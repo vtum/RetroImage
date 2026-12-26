@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/RetroImage.Core/RetroImage.Core.csproj" />
+    <Project Path="src/RetroImage.UI/RetroImage.UI.csproj" />
+    <Project Path="src/RetroImage.Desktop/RetroImage.Desktop.csproj" />
+    <Project Path="src/RetroImage.Browser/RetroImage.Browser.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/RetroImage.Core.Tests/RetroImage.Core.Tests.csproj" />
+  </Folder>
+</Solution>
