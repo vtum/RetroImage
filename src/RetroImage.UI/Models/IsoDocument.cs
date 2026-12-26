@@ -369,18 +369,26 @@ public sealed class IsoDocument : VolumeDocument
             image = Source;
         }
 
+        // The writers are synchronous; browser file streams only accept asynchronous writes,
+        // so output is produced in memory first and then copied asynchronously.
         if (format == BinCueFormat)
         {
             string binName = Path.ChangeExtension(Path.GetFileName(outputName), ".bin");
-            string cue;
+            var binData = new ChunkedData.Writer();
+            string cue = await Task.Run(() => CdImageWriter.WriteBinCue(image, binData, binName));
             await using (var bin = await openCompanion(binName))
-                cue = await Task.Run(() => CdImageWriter.WriteBinCue(image, bin, binName));
+                await binData.ToChunkedData().CopyToAsync(bin);
             await output.WriteAsync(System.Text.Encoding.UTF8.GetBytes(cue));
+        }
+        else if (rebuilt is not null)
+        {
+            await rebuilt.CopyToAsync(output);
         }
         else
         {
-            if (rebuilt is not null) await rebuilt.CopyToAsync(output);
-            else await Task.Run(() => CdImageWriter.WriteIso(image, output));
+            var isoData = new ChunkedData.Writer();
+            await Task.Run(() => CdImageWriter.WriteIso(image, isoData));
+            await isoData.ToChunkedData().CopyToAsync(output);
         }
 
         // Continue from the image just written, so sectors and checks match the file.
