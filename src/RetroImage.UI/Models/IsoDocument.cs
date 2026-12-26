@@ -219,6 +219,8 @@ public sealed class IsoDocument : VolumeDocument
         if (Source is { } src)
         {
             yield return new InfoRow("Image", "Container", src.SourceFormat);
+            if (src.Chd is { } chd)
+                yield return new InfoRow("Image", "CHD", $"version {chd.Version}, codecs {string.Join(", ", chd.CodecNames)}, {chd.HunkCount:N0} hunks of {chd.HunkBytes:N0} bytes");
             yield return new InfoRow("Image", "Data track size", $"{src.Data.SectorCount:N0} sectors ({src.Data.SectorCount * 2048:N0} bytes)");
             foreach (var t in src.Tracks)
                 yield return new InfoRow("Image", $"Track {t.Number}", $"{t.Type}{(t.Frames > 0 ? $", {t.Frames:N0} frames" : "")} — {t.Location}");

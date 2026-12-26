@@ -1,4 +1,5 @@
 using System.Text;
+using RetroImage.Core.Optical.Chd;
 
 namespace RetroImage.Core.Optical;
 
@@ -101,7 +102,28 @@ public sealed class OpticalImage
         return image;
     }
 
-    /// <summary>Wraps an existing sector source (used by the CHD reader).</summary>
+    /// <summary>The CHD the image was read from (for integrity checks), if any.</summary>
+    public ChdFile? Chd { get; private init; }
+
+    /// <summary>Opens the first data track of a CD CHD.</summary>
+    public static OpticalImage FromChd(ChunkedData data)
+    {
+        var chd = new ChdFile(data);
+        var dataTrack = chd.Tracks.FirstOrDefault(t => ChdSectorSource.IsDataTrack(t.Type))
+            ?? throw new InvalidDataException("The CHD has no data track (audio CD?). Only data tracks can be browsed.");
+        var source = new ChdSectorSource(chd, dataTrack);
+        var image = new OpticalImage(source, "CHD") { ContainerBytes = source.SectorCount * 2048, Chd = chd };
+        foreach (var t in chd.Tracks)
+            image.Tracks.Add(new TrackInfo(t.Number, t.Type + (t.SubType is "NONE" or "" ? "" : $" ({t.SubType} subcode)"), t.Frames,
+                $"frame {t.PhysicalFrame}" + (t.Pregap > 0 ? $", pregap {t.Pregap}" : "")));
+        if (dataTrack != chd.Tracks[0])
+            image.LoadWarnings.Add($"The first data track is track {dataTrack.Number}; earlier tracks are audio (mixed-mode / CD-Extra disc).");
+        if (chd.HasParent)
+            image.LoadWarnings.Add("This CHD names a parent CHD; hunks stored in the parent cannot be read.");
+        return image;
+    }
+
+    /// <summary>Wraps an existing sector source.</summary>
     public static OpticalImage FromSource(ISectorSource source, string format, IEnumerable<TrackInfo> tracks, IEnumerable<string> warnings)
     {
         var image = new OpticalImage(source, format) { ContainerBytes = source.SectorCount * 2048 };

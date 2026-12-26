@@ -15,8 +15,8 @@ jobs:
           global-json-file: global.json
       - name: Install WebAssembly tools
         run: dotnet workload install wasm-tools
-      - name: Install reference tools (genisoimage, mtools, dosfstools)
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq genisoimage mtools dosfstools
+      - name: Install reference tools (genisoimage, mtools, dosfstools, chdman)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq genisoimage mtools dosfstools mame-tools
       - name: Create images with independent tools
         run: |
           mkdir -p ext/iso/"Long Directory Name" samples
@@ -51,11 +51,29 @@ jobs:
           test "$(isoinfo -i samples/sample.iso -J -x /README.TXT)" = "Hello CD"
           test "$(isoinfo -i samples/sample.iso -x '/README.TXT;1')" = "Hello CD"
           isoinfo -d -i samples/sample.iso | grep -q "El Torito"
+      - name: Create CHDs with chdman
+        run: |
+          set -e
+          chdman --help 2>&1 | head -1 || true
+          python3 tools/ci/make_bin_cue.py samples/sample.iso chd
+          chdman createcd -i chd/data.cue -o chd/default.chd
+          chdman createcd -i chd/data.cue -o chd/cdlz.chd -c cdlz
+          chdman createcd -i chd/data.cue -o chd/cdzl.chd -c cdzl
+          chdman createcd -i chd/data.cue -o chd/cdfl.chd -c cdfl
+          chdman createcd -i chd/mixed.cue -o chd/mixed.chd
+          chdman createcd -i chd/data.cue -o chd/cdzs.chd -c cdzs || echo "this chdman has no zstd codec"
+          for f in chd/*.chd; do echo "== $f"; chdman info -i "$f" | grep -E "Compression|Hunk|Metadata" | head -6; done
+      - name: Test CHD reading
+        env:
+          RETROIMAGE_CHD_DIR: ${{ github.workspace }}/chd
+        run: dotnet test tests/RetroImage.Core.Tests -c Release --no-build --filter "FullyQualifiedName~ChdTests"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: sample-images
-          path: samples/
+          path: |
+            samples/
+            chd/*.chd
 
   desktop:
     runs-on: windows-latest

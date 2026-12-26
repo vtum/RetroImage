@@ -169,9 +169,6 @@ public partial class MainViewModel : ViewModelBase
         }
 
         var file = files[0];
-        if (Ext(file.Name) == "chd")
-            throw new NotSupportedException("CHD images are not supported yet; this is the next step of the CD work.");
-
         await using var stream = await file.OpenReadAsync();
         var data = await ChunkedData.LoadAsync(stream);
         OpenData(file.Name, data, file);
@@ -181,7 +178,11 @@ public partial class MainViewModel : ViewModelBase
     {
         if (data.Length == 0) throw new InvalidDataException("The file is empty.");
 
-        if (OpticalImage.LooksLikeIso(data))
+        if (Core.Optical.Chd.ChdFile.IsChd(data))
+        {
+            SetIso(IsoDocument.Open(OpticalImage.FromChd(data), name, null));
+        }
+        else if (OpticalImage.LooksLikeIso(data))
         {
             SetIso(IsoDocument.Open(OpticalImage.FromIso(data), name, file));
         }

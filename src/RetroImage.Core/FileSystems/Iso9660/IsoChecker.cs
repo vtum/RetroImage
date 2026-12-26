@@ -22,6 +22,7 @@ public sealed class IsoChecker
     private DiagnosticReport Run()
     {
         foreach (var w in _image.LoadWarnings) _report.Add(Severity.Warning, "CONTAINER", w);
+        if (_image.Chd is { } chd) CheckChd(chd);
 
         if (!IsoVolume.TryOpen(_image.Data, out var volume, out var error, IsoNameSpace.Iso9660))
         {
@@ -50,6 +51,16 @@ public sealed class IsoChecker
         _report.Add(Severity.Info, "SUMMARY",
             $"{ns}. {files} file(s), {dirs} director{(dirs == 1 ? "y" : "ies")}, {bytes:N0} bytes of file data; volume {_volumeSectors:N0} sectors ({_volumeSectors * 2048:N0} bytes).");
         return _report;
+    }
+
+    private void CheckChd(Optical.Chd.ChdFile chd)
+    {
+        var problems = chd.Verify();
+        foreach (var p in problems)
+            _report.Add(Severity.Error, "CHD_CORRUPT", p, "CHD");
+        if (problems.Count == 0)
+            _report.Add(Severity.Info, "CHD_OK",
+                $"CHD v{chd.Version}: all {chd.HunkCount:N0} hunks decompress and match their checksums (codecs: {string.Join(", ", chd.CodecNames)}).");
     }
 
     private void CheckDescriptors()
