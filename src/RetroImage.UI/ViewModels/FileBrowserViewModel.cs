@@ -268,7 +268,7 @@ public sealed partial class FileBrowserViewModel(MainViewModel main) : ViewModel
         if (selection is [{ IsDirectory: false } single])
         {
             var data = doc.ReadFile(single.Path);
-            if (main.Storage.CanSave)
+            if (main.Storage.CanSave && !Platform.Services.PreferDownloads)
             {
                 var file = await main.Storage.SaveFilePickerAsync(new FilePickerSaveOptions
                 {

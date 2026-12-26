@@ -5,6 +5,9 @@ public abstract class IsoFileData
 {
     public abstract long Length { get; }
     public abstract void CopyTo(Stream destination);
+
+    /// <summary>Copies the data with asynchronous writes; returns the number of bytes written.</summary>
+    public abstract Task<long> CopyToAsync(Stream destination, CancellationToken cancellationToken = default);
     public virtual byte[] ReadAll()
     {
         var ms = new MemoryStream();
@@ -18,6 +21,12 @@ public sealed class BytesFileData(byte[] bytes) : IsoFileData
     public byte[] Bytes { get; } = bytes;
     public override long Length => Bytes.Length;
     public override void CopyTo(Stream destination) => destination.Write(Bytes);
+
+    public override async Task<long> CopyToAsync(Stream destination, CancellationToken cancellationToken = default)
+    {
+        await destination.WriteAsync(Bytes, cancellationToken);
+        return Bytes.Length;
+    }
     public override byte[] ReadAll() => Bytes;
 }
 
@@ -27,6 +36,34 @@ public sealed class VolumeFileData(IsoVolume volume, IsoEntry entry) : IsoFileDa
     public IsoEntry Entry { get; } = entry;
     public override long Length => Entry.Size;
     public override void CopyTo(Stream destination) => volume.CopyFile(Entry, destination);
+
+    public override async Task<long> CopyToAsync(Stream destination, CancellationToken cancellationToken = default)
+    {
+        // Read ~1 MB of sectors at a time from the source image, then write them.
+        var source = volume.Source;
+        var block = new byte[512 * 2048];
+        long total = 0;
+        foreach (var extent in Entry.Extents)
+        {
+            long lba = extent.Lba, remaining = extent.Length;
+            while (remaining > 0)
+            {
+                int sectors = (int)Math.Min(512, (remaining + 2047) / 2048);
+                for (int i = 0; i < sectors; i++)
+                {
+                    var span = block.AsSpan(i * 2048, 2048);
+                    if (lba + i < source.SectorCount) source.ReadSector(lba + i, span);
+                    else span.Clear();
+                }
+                int n = (int)Math.Min(remaining, sectors * 2048L);
+                await destination.WriteAsync(block.AsMemory(0, n), cancellationToken);
+                total += n;
+                remaining -= n;
+                lba += sectors;
+            }
+        }
+        return total;
+    }
 }
 
 /// <summary>

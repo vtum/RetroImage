@@ -82,7 +82,15 @@ public static class IsoBuilder
         return result;
     }
 
-    public static IsoBuildResult Build(IsoTreeNode root, IsoBuildOptions options, Stream output)
+    /// <summary>Writes the image synchronously (fine for memory and file streams on the desktop).</summary>
+    public static IsoBuildResult Build(IsoTreeNode root, IsoBuildOptions options, Stream output) =>
+        BuildAsync(root, options, output).GetAwaiter().GetResult();
+
+    /// <summary>
+    /// Writes the image with asynchronous writes, streaming file data in ~1 MB blocks,
+    /// so the output never has to be held in memory (and browser file streams work).
+    /// </summary>
+    public static async Task<IsoBuildResult> BuildAsync(IsoTreeNode root, IsoBuildOptions options, Stream output, CancellationToken cancellationToken = default)
     {
         var warnings = new List<string>();
         var layout = Plan(root, options, warnings);
@@ -108,29 +116,28 @@ public static class IsoBuilder
         WriteDirectories(meta, layout.PrimaryDirs, layout, joliet: false);
         if (layout.JolietSector >= 0) WriteDirectories(meta, layout.JolietDirs, layout, joliet: true);
 
-        output.Write(meta);
+        await output.WriteAsync(meta, cancellationToken);
         long written = layout.DataStart;
 
         if (options.Boot is { } b)
         {
-            Pad(output, ref written, layout.BootImageLba);
-            output.Write(b.Image);
+            written = await PadAsync(output, written, layout.BootImageLba, cancellationToken);
+            await output.WriteAsync(b.Image, cancellationToken);
             written += Sectors(b.Image.Length);
-            PadTail(output, b.Image.Length);
+            await PadTailAsync(output, b.Image.Length, cancellationToken);
         }
 
         foreach (var (node, lba) in layout.FileLba.OrderBy(kv => kv.Value))
         {
             if (node.Size == 0) continue;
-            Pad(output, ref written, lba);
-            var counter = new CountingStream(output);
-            node.Content!.CopyTo(counter);
-            if (counter.Count != node.Size)
-                throw new IOException($"{node.Path}: expected {node.Size:N0} bytes but the source produced {counter.Count:N0}.");
+            written = await PadAsync(output, written, lba, cancellationToken);
+            long copied = await node.Content!.CopyToAsync(output, cancellationToken);
+            if (copied != node.Size)
+                throw new IOException($"{node.Path}: expected {node.Size:N0} bytes but the source produced {copied:N0}.");
             written += Sectors(node.Size);
-            PadTail(output, node.Size);
+            await PadTailAsync(output, node.Size, cancellationToken);
         }
-        Pad(output, ref written, layout.TotalSectors);
+        await PadAsync(output, written, layout.TotalSectors, cancellationToken);
 
         var result = new IsoBuildResult { TotalSectors = layout.TotalSectors };
         result.Warnings.AddRange(warnings);
@@ -146,21 +153,24 @@ public static class IsoBuilder
 
     private static long Sectors(long bytes) => (bytes + SectorSize - 1) / SectorSize;
 
-    private static void Pad(Stream output, ref long written, long targetSector)
+    private static readonly byte[] ZeroBlock = new byte[64 * SectorSize];
+
+    private static async Task<long> PadAsync(Stream output, long written, long targetSector, CancellationToken ct)
     {
         if (targetSector < written) throw new InvalidOperationException("ISO layout error: data written out of order.");
-        var zeros = new byte[SectorSize];
         while (written < targetSector)
         {
-            output.Write(zeros);
-            written++;
+            int n = (int)Math.Min(64, targetSector - written);
+            await output.WriteAsync(ZeroBlock.AsMemory(0, n * SectorSize), ct);
+            written += n;
         }
+        return written;
     }
 
-    private static void PadTail(Stream output, long length)
+    private static async Task PadTailAsync(Stream output, long length, CancellationToken ct)
     {
         int rem = (int)(length % SectorSize);
-        if (rem != 0) output.Write(new byte[SectorSize - rem]);
+        if (rem != 0) await output.WriteAsync(ZeroBlock.AsMemory(0, SectorSize - rem), ct);
     }
 
     // ------------------------------------------------------------------ planning
@@ -449,21 +459,5 @@ public static class IsoBuilder
                 }
             }
         }
-    }
-
-    private sealed class CountingStream(Stream inner) : Stream
-    {
-        public long Count { get; private set; }
-        public override bool CanRead => false;
-        public override bool CanSeek => false;
-        public override bool CanWrite => true;
-        public override long Length => throw new NotSupportedException();
-        public override long Position { get => Count; set => throw new NotSupportedException(); }
-        public override void Flush() => inner.Flush();
-        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Write(byte[] buffer, int offset, int count) { inner.Write(buffer, offset, count); Count += count; }
-        public override void Write(ReadOnlySpan<byte> buffer) { inner.Write(buffer); Count += buffer.Length; }
     }
 }

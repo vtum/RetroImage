@@ -12,7 +12,7 @@ RetroImage is a small, self-contained tool for people who use old PCs, emulators
 
 | | |
 |---|---|
-| **In your browser** | Open **https://vtum.github.io/RetroImage/** — nothing to install. Your files are processed on your own computer and are never uploaded. Chrome or Edge work best (they can save files directly and extract whole folders). |
+| **In your browser** | Open **https://vtum.github.io/RetroImage/** — nothing to install. Your files are processed on your own computer and are never uploaded. Chrome or Edge work best (they can save files directly and extract whole folders). Browsers limit the app's memory, so images up to about 1.2 GB (any CD) can be opened there; use the Windows version for DVD-size images. |
 | **On Windows 11** | Build `RetroImage.exe` yourself (see [Building the Windows version](#building-the-windows-version)), or download the latest build from the [Actions page](https://github.com/vtum/RetroImage/actions/workflows/ci.yml) → newest successful run → *Artifacts* → **RetroImage-win-x64** (requires a GitHub login). It is a single file; no installation. |
 
 ---

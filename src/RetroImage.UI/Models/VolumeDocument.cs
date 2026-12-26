@@ -31,6 +31,9 @@ public abstract class VolumeDocument
     /// <summary>The file the image was loaded from / last saved to (null for new images).</summary>
     public IStorageFile? File { get; set; }
 
+    /// <summary>Local files the image is still being read from (desktop); saving over them needs care.</summary>
+    public List<string> SourcePaths { get; } = [];
+
     /// <summary>"Floppy disk" or "CD image".</summary>
     public abstract string KindName { get; }
 

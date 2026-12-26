@@ -140,6 +140,11 @@ public partial class MainViewModel : ViewModelBase
 
     private void SetDocument(VolumeDocument? doc)
     {
+        if (doc is not null)
+        {
+            doc.SourcePaths.AddRange(_openedPaths);
+            _openedPaths.Clear();
+        }
         Document = doc;
         Check.Clear();
         Browser.Reset();
@@ -163,6 +168,7 @@ public partial class MainViewModel : ViewModelBase
     public async Task OpenFilesAsync(IReadOnlyList<IStorageFile> files)
     {
         if (files.Count == 0 || !await ConfirmDiscardAsync()) return;
+        _openedPaths.Clear();
 
         if (files.FirstOrDefault(f => Ext(f.Name) == "cue") is { } cueFile)
         {
@@ -201,8 +207,25 @@ public partial class MainViewModel : ViewModelBase
         OpenData(file.Name, data, file);
     }
 
-    private static async Task<ChunkedData> LoadAsync(IStorageFile file)
+    private readonly List<string> _openedPaths = [];
+
+    /// <summary>
+    /// Desktop: reads the file directly from disk (nothing is loaded into memory).
+    /// Browser: loads it into memory, refusing files too large for the 2 GB WebAssembly limit.
+    /// </summary>
+    private async Task<ChunkedData> LoadAsync(IStorageFile file)
     {
+        if (!Platform.Services.IsBrowser && file.TryGetLocalPath() is { } path && System.IO.File.Exists(path))
+        {
+            var data = ChunkedData.FromFile(path);
+            _openedPaths.Add(data.FilePath!);
+            return data;
+        }
+        var props = await file.GetBasicPropertiesAsync();
+        if (props.Size is ulong size && (long)size > Platform.Services.MaxOpenBytes)
+            throw new InvalidDataException(
+                $"{file.Name} is {size / 1_048_576.0:N0} MB, too large for the browser version (about {Platform.Services.MaxOpenBytes / 1_000_000:N0} MB at most). " +
+                "Use the Windows version for DVD-size images.");
         await using var stream = await file.OpenReadAsync();
         return await ChunkedData.LoadAsync(stream);
     }
@@ -456,11 +479,17 @@ public partial class MainViewModel : ViewModelBase
             await SaveAsCore();
             return;
         }
-        await using (var stream = await Document.File!.OpenWriteAsync())
+        if (!Document.IsDirty)
         {
-            TryTruncate(stream);
-            await Document.SaveAsync(Document.SaveFormats[0], stream, Document.FileName, _ => throw new InvalidOperationException("No companion file for in-place save."));
+            Status = "No changes to save.";
+            return;
         }
+        var doc = Document;
+        await SaveWithReplacementsAsync(async () =>
+        {
+            await using var stream = await OpenOutputAsync(doc.File!);
+            await doc.SaveAsync(doc.SaveFormats[0], stream, doc.FileName, _ => throw new InvalidOperationException("No companion file for in-place save."));
+        });
         AfterSave(Document.FileName);
     });
 
@@ -482,9 +511,8 @@ public partial class MainViewModel : ViewModelBase
             format = dlg.Selected;
         }
         string suggested = Path.GetFileNameWithoutExtension(doc.FileName) + "." + format.Extension;
-        var downloads = new List<(string Name, MemoryStream Data)>();
 
-        if (Storage is { CanSave: true })
+        if (Storage is { CanSave: true } && !Platform.Services.PreferDownloads)
         {
             var file = await Storage.SaveFilePickerAsync(new FilePickerSaveOptions
             {
@@ -496,26 +524,19 @@ public partial class MainViewModel : ViewModelBase
             });
             if (file is null) return;
             var folder = await file.GetParentAsync();
-            await using (var stream = await file.OpenWriteAsync())
+            await SaveWithReplacementsAsync(async () =>
             {
-                TryTruncate(stream);
+                await using var stream = await OpenOutputAsync(file);
                 await doc.SaveAsync(format, stream, file.Name, name => OpenCompanionAsync(folder, name));
-            }
+            });
             doc.File = format == doc.SaveFormats.FirstOrDefault(f => f.Id is "iso" or "raw") ? file : null;
             doc.FileName = file.Name;
         }
         else
         {
-            // No file system access (some browsers): offer the files as downloads.
-            var main = new MemoryStream();
-            await doc.SaveAsync(format, main, suggested, name =>
-            {
-                var ms = new NonClosingMemoryStream();
-                downloads.Add((name, ms));
-                return Task.FromResult<Stream>(ms);
-            });
-            foreach (var (name, data) in downloads) await Platform.Services.DownloadAsync(name, data.ToArray());
-            await Platform.Services.DownloadAsync(suggested, main.ToArray());
+            // No file system access (some browsers): the files become downloads, streamed in pieces.
+            await using (var main = Platform.Services.OpenDownload(suggested))
+                await doc.SaveAsync(format, main, suggested, name => Task.FromResult(Platform.Services.OpenDownload(name)));
             doc.FileName = suggested;
         }
         AfterSave(doc.FileName);
@@ -525,6 +546,12 @@ public partial class MainViewModel : ViewModelBase
     private async Task<Stream> OpenCompanionAsync(IStorageFolder? folder, string name)
     {
         IStorageFile? file = null;
+        // Never let "create file" truncate a file the open image is still being read from.
+        if (folder?.TryGetLocalPath() is { } folderPath && Document is { } doc)
+        {
+            string target = Path.GetFullPath(Path.Combine(folderPath, name));
+            if (doc.SourcePaths.Contains(target, StringComparer.OrdinalIgnoreCase)) return CreateReplacement(target);
+        }
         if (folder is not null)
         {
             try
@@ -546,15 +573,56 @@ public partial class MainViewModel : ViewModelBase
             });
         }
         if (file is null) throw new OperationCanceledException("Saving was cancelled.");
+        return await OpenOutputAsync(file);
+    }
+
+    /// <summary>
+    /// Opens a file for writing. When the open image is being read from that same file
+    /// (desktop), the output goes to a temporary file that replaces it when complete.
+    /// </summary>
+    private async Task<Stream> OpenOutputAsync(IStorageFile file)
+    {
+        if (file.TryGetLocalPath() is { } path && Document is { } doc &&
+            doc.SourcePaths.Contains(Path.GetFullPath(path), StringComparer.OrdinalIgnoreCase))
+            return CreateReplacement(Path.GetFullPath(path));
         var stream = await file.OpenWriteAsync();
         TryTruncate(stream);
         return stream;
     }
 
-    private sealed class NonClosingMemoryStream : MemoryStream
+    /// <summary>Temporary files that replace their targets once the whole save has succeeded.</summary>
+    private readonly List<string> _pendingReplacements = [];
+
+    private const string TempSuffix = ".retroimage-tmp";
+
+    private Stream CreateReplacement(string target)
     {
-        protected override void Dispose(bool disposing) { }
-        public override ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        _pendingReplacements.Add(target);
+        return new FileStream(target + TempSuffix, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20, useAsync: true);
+    }
+
+    /// <summary>Runs a save; on success temporary files replace their targets, on failure they are deleted.</summary>
+    private async Task SaveWithReplacementsAsync(Func<Task> save)
+    {
+        _pendingReplacements.Clear();
+        try
+        {
+            await save();
+            // The source stays readable through its open handle (opened with FileShare.Delete).
+            foreach (var target in _pendingReplacements) System.IO.File.Move(target + TempSuffix, target, overwrite: true);
+        }
+        catch
+        {
+            foreach (var target in _pendingReplacements)
+            {
+                try { System.IO.File.Delete(target + TempSuffix); } catch (IOException) { }
+            }
+            throw;
+        }
+        finally
+        {
+            _pendingReplacements.Clear();
+        }
     }
 
     private static void TryTruncate(Stream stream)
@@ -649,7 +717,7 @@ public partial class MainViewModel : ViewModelBase
             return;
         }
         string name = Path.GetFileNameWithoutExtension(doc.FileName) + (boot.EffectiveMedia == BootMediaType.NoEmulation ? "-boot.bin" : "-boot.img");
-        if (Storage is { CanSave: true })
+        if (Storage is { CanSave: true } && !Platform.Services.PreferDownloads)
         {
             var file = await Storage.SaveFilePickerAsync(new FilePickerSaveOptions { Title = "Save boot image", SuggestedFileName = name, ShowOverwritePrompt = true });
             if (file is null) return;

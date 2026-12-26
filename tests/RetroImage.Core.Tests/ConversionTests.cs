@@ -159,6 +159,54 @@ public class ConversionTests
         Assert.Equal(img, ToBinCue(image).Bin);
     }
 
+    [Fact]
+    public void File_backed_data_reads_like_in_memory_data()
+    {
+        var bytes = new byte[3 * 1024 * 1024 + 1234];
+        new Random(7).NextBytes(bytes);
+        string path = Path.Combine(Path.GetTempPath(), $"retroimage-{Guid.NewGuid():N}.bin");
+        File.WriteAllBytes(path, bytes);
+        try
+        {
+            var file = ChunkedData.FromFile(path);
+            var memory = ChunkedData.FromBytes(bytes);
+            Assert.Equal(memory.Length, file.Length);
+            var rng = new Random(9);
+            for (int i = 0; i < 200; i++)
+            {
+                long offset = rng.NextInt64(0, bytes.Length + 5000);
+                int count = rng.Next(1, i % 10 == 0 ? 2_500_000 : 5000);
+                Assert.Equal(memory.Read(offset, count), file.Read(offset, count));
+            }
+            // The source file can be replaced while it is open (save over the original).
+            File.WriteAllBytes(path + ".new", new byte[10]);
+            File.Move(path + ".new", path, overwrite: true);
+            Assert.Equal(bytes.AsSpan(100, 50).ToArray(), file.Read(100, 50));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task Streaming_iso_rebuild_into_bincue_matches_two_step_conversion()
+    {
+        var iso = SampleIso();
+        var vol = IsoVolume.Open(OpticalImage.FromIso(ChunkedData.FromBytes(iso)).Data);
+        var tree = IsoTreeNode.FromVolume(vol);
+        var options = new IsoBuildOptions { VolumeId = "STREAMED", Date = new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero) };
+
+        var rebuilt = IsoBuilder.BuildToArray(tree, options, out var result);
+        var (expectedCue, expectedBin) = ToBinCue(OpticalImage.FromIso(ChunkedData.FromBytes(rebuilt)));
+
+        var bin = new MemoryStream();
+        string cue = await CdImageWriter.WriteBinCueAsync(OpticalImage.FromIso(ChunkedData.FromBytes(iso)), bin, "out.bin",
+            replaceDataTrack: (s => IsoBuilder.BuildAsync(tree, options, s), result.TotalSectors));
+        Assert.Equal(expectedCue, cue);
+        Assert.Equal(expectedBin, bin.ToArray());
+    }
+
     // ------------------------------------------------------------------ cross-checks in CI
 
     [Fact]

@@ -288,7 +288,7 @@ public sealed class IsoDocument : VolumeDocument
 
     public override DiagnosticReport Check()
     {
-        if (Source is not null && !IsDirty) return IsoChecker.Check(Source);
+        if (!NeedsRebuild) return IsoChecker.Check(Source!);
 
         // Check what would be written.
         var writer = new ChunkedData.Writer();
@@ -326,11 +326,12 @@ public sealed class IsoDocument : VolumeDocument
         Volume is null ? [("Descriptors", 16)] : IsoDiskMap.Bookmarks(Volume);
 
     public override long? DataLba(string path) =>
-        Tree.Find(path)?.Content is VolumeFileData v && v.Entry.Size > 0 ? v.Entry.FirstLba : null;
+        !_sourceStale && Tree.Find(path)?.Content is VolumeFileData v && v.Entry.Size > 0 ? v.Entry.FirstLba : null;
 
     public override string? SectorViewNote => Source is null
-        ? "This CD image has not been saved yet; sectors appear after saving."
-        : IsDirty ? "Showing the image as last loaded or saved. Unsaved changes are not shown." : null;
+        ? "This CD image was created here; open the saved file to see its sectors."
+        : IsDirty ? "Showing the image as it was opened. Unsaved changes are not shown."
+        : _sourceStale ? "Showing the image as it was opened. Open the saved file to see its new layout." : null;
 
     // ------------------------------------------------------------------ saving
 
@@ -349,52 +350,52 @@ public sealed class IsoDocument : VolumeDocument
 
     public override async Task SaveAsync(SaveFormat format, Stream output, string outputName, Func<string, Task<Stream>> openCompanion)
     {
-        // Unchanged images are copied sector for sector (exact conversion); edited ones are rebuilt first.
-        OpticalImage image;
-        ChunkedData? rebuilt = null;
-        if (IsDirty || Source is null)
-        {
-            var writer = new ChunkedData.Writer();
-            var tree = Tree;
-            var options = Options;
-            var result = await Task.Run(() => IsoBuilder.Build(tree, options, writer));
-            LastBuildWarnings.Clear();
-            LastBuildWarnings.AddRange(result.Warnings);
-            rebuilt = writer.ToChunkedData();
-            image = Source is null ? OpticalImage.FromIso(rebuilt) : Source.WithDataTrack(rebuilt);
-        }
-        else
-        {
-            LastBuildWarnings.Clear();
-            image = Source;
-        }
+        // Everything is streamed to the output in ~1 MB blocks; nothing is built in memory.
+        // Unchanged images are copied sector for sector (exact conversion); edited ones are rebuilt.
+        bool rebuild = NeedsRebuild;
+        var tree = Tree;
+        var options = Options;
+        LastBuildWarnings.Clear();
 
-        // The writers are synchronous; browser file streams only accept asynchronous writes,
-        // so output is produced in memory first and then copied asynchronously.
         if (format == BinCueFormat)
         {
             string binName = Path.ChangeExtension(Path.GetFileName(outputName), ".bin");
-            var binData = new ChunkedData.Writer();
-            string cue = await Task.Run(() => CdImageWriter.WriteBinCue(image, binData, binName));
+            string cue;
             await using (var bin = await openCompanion(binName))
-                await binData.ToChunkedData().CopyToAsync(bin);
+            {
+                if (!rebuild)
+                {
+                    cue = await CdImageWriter.WriteBinCueAsync(Source!, bin, binName);
+                }
+                else
+                {
+                    var measured = IsoBuilder.Measure(tree, options);
+                    LastBuildWarnings.AddRange(measured.Warnings);
+                    var image = Source ?? OpticalImage.FromIso(ChunkedData.FromBytes(new byte[2048]));
+                    cue = await CdImageWriter.WriteBinCueAsync(image, bin, binName,
+                        replaceDataTrack: (s => IsoBuilder.BuildAsync(tree, options, s), measured.TotalSectors));
+                }
+            }
             await output.WriteAsync(System.Text.Encoding.UTF8.GetBytes(cue));
         }
-        else if (rebuilt is not null)
+        else if (rebuild)
         {
-            await rebuilt.CopyToAsync(output);
+            var result = await IsoBuilder.BuildAsync(tree, options, output);
+            LastBuildWarnings.AddRange(result.Warnings);
         }
         else
         {
-            var isoData = new ChunkedData.Writer();
-            await Task.Run(() => CdImageWriter.WriteIso(image, isoData));
-            await isoData.ToChunkedData().CopyToAsync(output);
+            await CdImageWriter.WriteIsoAsync(Source!, output);
         }
 
-        // Continue from the image just written, so sectors and checks match the file.
-        var options2 = Options;
-        if (rebuilt is not null) Load(format == IsoFormat ? OpticalImage.FromIso(rebuilt) : image);
-        Options = options2;
+        // The written file is not read back (that would need a second copy in memory); the
+        // document keeps reading the original image and remembers that it is out of date.
+        if (rebuild) _sourceStale = true;
         _dirty = false;
     }
+
+    private bool _sourceStale;
+
+    /// <summary>True when the output must be rebuilt from the file list rather than copied from the source image.</summary>
+    private bool NeedsRebuild => IsDirty || Source is null || _sourceStale;
 }
