@@ -15,10 +15,46 @@ jobs:
           global-json-file: global.json
       - name: Install WebAssembly tools
         run: dotnet workload install wasm-tools
+      - name: Install reference tools (genisoimage, mtools, dosfstools)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq genisoimage mtools dosfstools
+      - name: Create images with independent tools
+        run: |
+          mkdir -p ext/iso/"Long Directory Name" samples
+          printf 'hello from genisoimage\n' > ext/iso/hello.txt
+          printf 'nested\n' > "ext/iso/Long Directory Name/nested file.txt"
+          genisoimage -quiet -J -R -V EXTCD -o ext/ext.iso ext/iso
+          mformat -C -f 1440 -v EXTFLOPPY -i ext/ext.img ::
+          printf 'hello from mtools\n' > ext/hello.txt
+          printf 'long\n' > "ext/Long File Name.text"
+          mcopy -i ext/ext.img ext/hello.txt "ext/Long File Name.text" ::
       - name: Build
         run: dotnet build RetroImage.slnx -c Release
       - name: Test
+        env:
+          RETROIMAGE_SAMPLES_OUT: ${{ github.workspace }}/samples
+          RETROIMAGE_EXTERNAL_ISO: ${{ github.workspace }}/ext/ext.iso
+          RETROIMAGE_EXTERNAL_FLOPPY: ${{ github.workspace }}/ext/ext.img
         run: dotnet test tests/RetroImage.Core.Tests -c Release --no-build
+      - name: Validate RetroImage output with independent tools
+        run: |
+          set -e
+          echo "== fsck.vfat (floppy) =="; fsck.vfat -n samples/floppy.img
+          echo "== mtools =="; mdir -i samples/floppy.img -/ ::
+          test "$(mtype -i samples/floppy.img ::/HELLO.TXT)" = "Hello from RetroImage"
+          test "$(mtype -i samples/floppy.img '::/Long Directory Name/Sub/A long file name.txt')" = "long name content"
+          echo "== isovfy (ISO structure) =="; isovfy samples/sample.iso | tee isovfy.txt
+          ! grep -iE "error|bad|mismatch" isovfy.txt
+          echo "== isoinfo =="; isoinfo -d -i samples/sample.iso
+          isoinfo -l -i samples/sample.iso | head -40
+          isoinfo -J -l -i samples/sample.iso | grep -q "Setup Program.exe"
+          test "$(isoinfo -i samples/sample.iso -J -x /README.TXT)" = "Hello CD"
+          test "$(isoinfo -i samples/sample.iso -x '/README.TXT;1')" = "Hello CD"
+          isoinfo -d -i samples/sample.iso | grep -q "El Torito"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sample-images
+          path: samples/
 
   desktop:
     runs-on: windows-latest
