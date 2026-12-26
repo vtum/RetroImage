@@ -53,7 +53,7 @@
                     <Separator />
                     <MenuItem Header="_Open…" Command="{Binding OpenCommand}" InputGesture="Ctrl+O" />
                     <MenuItem Header="_Save" Command="{Binding SaveCommand}" InputGesture="Ctrl+S" />
-                    <MenuItem Header="Save _as…" Command="{Binding SaveAsCommand}" InputGesture="Ctrl+Shift+S" />
+                    <MenuItem Header="Save _as / convert…" Command="{Binding SaveAsCommand}" InputGesture="Ctrl+Shift+S" />
                     <MenuItem Header="_Close" Command="{Binding CloseCommand}" />
                 </MenuItem>
                 <MenuItem Header="_Disk" IsVisible="{Binding HasDocument}">
@@ -79,7 +79,7 @@
                 <Button Content="New CD image" Command="{Binding NewIsoCommand}" Padding="16,10" />
                 <Button Content="Open image" Command="{Binding OpenCommand}" Padding="16,10" Classes="accent" />
             </StackPanel>
-            <TextBlock Text="Or drop an image (.img .ima .vfd .flp .dsk .imd .iso, or .cue with its .bin) — or files to put on a new floppy — anywhere in this window. More options are in the File menu."
+            <TextBlock Text="Or drop an image (.img .ima .vfd .flp .dsk .imd .iso .chd .nrg, or .cue/.mds/.ccd with their data files) — or files to put on a new floppy — anywhere in this window. More options are in the File menu."
                        TextWrapping="Wrap" TextAlignment="Center" Opacity="0.6" FontSize="12" />
         </StackPanel>
 
@@ -331,6 +331,23 @@
                                     <CheckBox Grid.Row="6" Grid.Column="1" IsChecked="{Binding UseLongNames}" Content="Use long file names (Windows 95+); off = 8.3 names only" />
                                     <CheckBox Grid.Row="7" Grid.Column="1" IsChecked="{Binding Quick}" IsVisible="{Binding ShowQuick}" Content="Quick format (do not wipe the data area)" />
                                 </Grid>
+                            </DataTemplate>
+                            <DataTemplate DataType="dlg:SaveFormatDialogViewModel">
+                                <StackPanel Spacing="10">
+                                    <TextBlock Text="{Binding SourceDescription}" TextWrapping="Wrap" Opacity="0.75"
+                                               IsVisible="{Binding SourceDescription, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                    <TextBlock Text="Save in this format:" />
+                                    <ItemsControl ItemsSource="{Binding Options}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate DataType="dlg:SaveFormatOption">
+                                                <StackPanel Margin="0,0,0,8" Spacing="2">
+                                                    <RadioButton GroupName="saveformat" IsChecked="{Binding IsSelected}" Content="{Binding Name}" FontWeight="SemiBold" />
+                                                    <TextBlock Text="{Binding Description}" TextWrapping="Wrap" FontSize="12" Opacity="0.75" Margin="28,0,0,0" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
                             </DataTemplate>
                             <DataTemplate DataType="dlg:IsoSettingsDialogViewModel">
                                 <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="8">

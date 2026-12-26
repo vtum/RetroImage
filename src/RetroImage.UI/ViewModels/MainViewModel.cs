@@ -156,22 +156,55 @@ public partial class MainViewModel : ViewModelBase
         }
     }
 
-    /// <summary>Opens one or more picked/dropped files: a .cue (with its .bin files), a CD image or a floppy image.</summary>
+    /// <summary>
+    /// Opens picked/dropped files: descriptor formats (.cue, .mds, .ccd) together with
+    /// their data files, single-file CD images (.iso, .bin, .chd, .nrg, .mdf) or floppy images.
+    /// </summary>
     public async Task OpenFilesAsync(IReadOnlyList<IStorageFile> files)
     {
         if (files.Count == 0 || !await ConfirmDiscardAsync()) return;
 
-        var cueFile = files.FirstOrDefault(f => Ext(f.Name) == "cue");
-        if (cueFile is not null)
+        if (files.FirstOrDefault(f => Ext(f.Name) == "cue") is { } cueFile)
         {
             await OpenCueAsync(cueFile, files);
             return;
         }
+        if (files.FirstOrDefault(f => Ext(f.Name) == "mds") is { } mdsFile)
+        {
+            await OpenMdsAsync(mdsFile, files);
+            return;
+        }
+        if (files.FirstOrDefault(f => Ext(f.Name) == "ccd") is { } ccdFile)
+        {
+            await OpenCcdAsync(ccdFile, files);
+            return;
+        }
 
         var file = files[0];
-        await using var stream = await file.OpenReadAsync();
-        var data = await ChunkedData.LoadAsync(stream);
+        string ext = Ext(file.Name);
+        if (ext == "cdi")
+            throw new NotSupportedException("DiscJuggler (.cdi) images are not supported. Convert them to BIN/CUE with another tool first.");
+
+        // An .mdf usually comes with an .mds track list; a CloneCD .img with a .ccd.
+        if (ext == "mdf" && await FindCompanionAsync(file, files, Path.ChangeExtension(file.Name, ".mds"), ask: false) is { } mds)
+        {
+            await OpenMdsAsync(mds, [file]);
+            return;
+        }
+        if (ext == "img" && await FindCompanionAsync(file, files, Path.ChangeExtension(file.Name, ".ccd"), ask: false) is { } ccd)
+        {
+            await OpenCcdAsync(ccd, [file]);
+            return;
+        }
+
+        var data = await LoadAsync(file);
         OpenData(file.Name, data, file);
+    }
+
+    private static async Task<ChunkedData> LoadAsync(IStorageFile file)
+    {
+        await using var stream = await file.OpenReadAsync();
+        return await ChunkedData.LoadAsync(stream);
     }
 
     private void OpenData(string name, ChunkedData data, IStorageFile? file)
@@ -182,13 +215,17 @@ public partial class MainViewModel : ViewModelBase
         {
             SetIso(IsoDocument.Open(OpticalImage.FromChd(data), name, null));
         }
+        else if (Ext(name) == "nrg" && Core.Optical.Formats.NrgReader.IsNrg(data))
+        {
+            SetIso(IsoDocument.Open(Core.Optical.Formats.NrgReader.Read(data), name, null));
+        }
         else if (OpticalImage.LooksLikeIso(data))
         {
-            SetIso(IsoDocument.Open(OpticalImage.FromIso(data), name, file));
+            SetIso(IsoDocument.Open(OpticalImage.FromIso(data), name, Ext(name) == "iso" ? file : null));
         }
         else if (OpticalImage.LooksLikeRawCd(data))
         {
-            SetIso(IsoDocument.Open(OpticalImage.FromRawBin(data), name, null));
+            SetIso(IsoDocument.Open(OpticalImage.FromRawBin(data, Ext(name).ToUpperInvariant()), name, null));
         }
         else if (data.Length <= MaxFloppyBytes)
         {
@@ -211,46 +248,70 @@ public partial class MainViewModel : ViewModelBase
     {
         SetDocument(doc);
         var src = doc.Source!;
+        string tracks = src.CdTracks.Count > 1 ? $", {src.CdTracks.Count} tracks" : "";
         Status = doc.Volume is null
             ? $"Opened {doc.FileName}, but no ISO 9660 file system was found — see Check disk."
-            : $"Opened {doc.FileName} ({src.SourceFormat}, {src.Data.SectorCount:N0} sectors). Changes are written by rebuilding the image on save.";
+            : $"Opened {doc.FileName} ({src.SourceFormat}, {src.Data.SectorCount:N0} sectors{tracks}). Use File › Save as / convert to change the format.";
         if (src.LoadWarnings.Count > 0) Status += $" {src.LoadWarnings.Count} container warning(s) — see Check disk.";
+    }
+
+    /// <summary>
+    /// Finds a file that belongs to <paramref name="main"/>: among the picked files, then in
+    /// the same folder (desktop), then optionally by asking the user to pick it.
+    /// </summary>
+    private async Task<IStorageFile?> FindCompanionAsync(IStorageFile main, IReadOnlyList<IStorageFile> picked, string name, bool ask)
+    {
+        name = Path.GetFileName(name.Replace('\\', '/'));
+        var found = picked.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (found is not null) return found;
+        try
+        {
+            if (await main.GetParentAsync() is { } folder && await folder.GetFileAsync(name) is { } sibling) return sibling;
+        }
+        catch (Exception)
+        {
+            // Not available (browser) or not found.
+        }
+        if (!ask || Storage is null) return null;
+        await ShowMessageAsync("Data file needed",
+            $"{main.Name} refers to '{name}'. Please pick that file next.\n\nTip: in the browser, select all files of the image together.");
+        var chosen = await Storage.OpenFilePickerAsync(new FilePickerOpenOptions { Title = $"Pick {name}" });
+        return chosen.FirstOrDefault();
     }
 
     private async Task OpenCueAsync(IStorageFile cueFile, IReadOnlyList<IStorageFile> others)
     {
         var cue = CueSheet.Parse(System.Text.Encoding.UTF8.GetString(await StorageHelpers.ReadAllBytesAsync(cueFile)));
         var files = new Dictionary<string, ChunkedData>(StringComparer.OrdinalIgnoreCase);
-        var dataTrack = cue.Tracks.FirstOrDefault(t => t.IsData)
-            ?? throw new InvalidDataException("The cue sheet has no data track (audio CD?). Only data tracks can be browsed.");
-
-        // Look for the track file among the picked files, then next to the .cue (desktop only).
-        IStorageFile? binFile = others.FirstOrDefault(f => string.Equals(f.Name, Path.GetFileName(dataTrack.FileName), StringComparison.OrdinalIgnoreCase));
-        if (binFile is null && await cueFile.GetParentAsync() is { } folder)
+        foreach (var name in cue.FileNames)
         {
-            try
+            bool needed = cue.Tracks.Any(t => t.IsData && string.Equals(t.FileName, name, StringComparison.OrdinalIgnoreCase)) || cue.FileNames.Count() == 1;
+            var file = await FindCompanionAsync(cueFile, others, name, ask: needed);
+            if (file is null)
             {
-                binFile = await folder.GetFileAsync(Path.GetFileName(dataTrack.FileName));
+                if (needed) return;
+                continue; // a missing audio file only loses that track
             }
-            catch (Exception)
-            {
-                binFile = null;
-            }
+            files[name] = await LoadAsync(file);
         }
-        if (binFile is null && Storage is not null)
-        {
-            await ShowMessageAsync("Track file needed",
-                $"The cue sheet refers to '{dataTrack.FileName}'. Please pick that file next.\n\nTip: in the browser, select the .cue and .bin files together.");
-            var picked = await Storage.OpenFilePickerAsync(new FilePickerOpenOptions { Title = $"Pick {dataTrack.FileName}" });
-            binFile = picked.FirstOrDefault();
-        }
-        if (binFile is null) return;
+        SetIso(IsoDocument.Open(OpticalImage.FromCue(cue, files), cueFile.Name, null));
+    }
 
-        await using (var stream = await binFile.OpenReadAsync())
-            files[dataTrack.FileName] = await ChunkedData.LoadAsync(stream);
+    private async Task OpenMdsAsync(IStorageFile mdsFile, IReadOnlyList<IStorageFile> others)
+    {
+        var mds = await StorageHelpers.ReadAllBytesAsync(mdsFile);
+        string mdfName = Core.Optical.Formats.MdsReader.DataFileName(mds, mdsFile.Name);
+        var mdf = others.FirstOrDefault(f => Ext(f.Name) == "mdf") ?? await FindCompanionAsync(mdsFile, others, mdfName, ask: true);
+        if (mdf is null) return;
+        SetIso(IsoDocument.Open(Core.Optical.Formats.MdsReader.Read(mds, await LoadAsync(mdf)), mdf.Name, null));
+    }
 
-        var image = OpticalImage.FromCue(cue, files);
-        SetIso(IsoDocument.Open(image, cueFile.Name, null));
+    private async Task OpenCcdAsync(IStorageFile ccdFile, IReadOnlyList<IStorageFile> others)
+    {
+        string ccd = System.Text.Encoding.UTF8.GetString(await StorageHelpers.ReadAllBytesAsync(ccdFile));
+        var img = others.FirstOrDefault(f => Ext(f.Name) == "img") ?? await FindCompanionAsync(ccdFile, others, Path.ChangeExtension(ccdFile.Name, ".img"), ask: true);
+        if (img is null) return;
+        SetIso(IsoDocument.Open(Core.Optical.Formats.CcdReader.Read(ccd, await LoadAsync(img)), img.Name, null));
     }
 
     private static string Ext(string name) => Path.GetExtension(name).TrimStart('.').ToLowerInvariant();
@@ -398,7 +459,7 @@ public partial class MainViewModel : ViewModelBase
         await using (var stream = await Document.File!.OpenWriteAsync())
         {
             TryTruncate(stream);
-            await Document.SaveAsync(stream);
+            await Document.SaveAsync(Document.SaveFormats[0], stream, Document.FileName, _ => throw new InvalidOperationException("No companion file for in-place save."));
         }
         AfterSave(Document.FileName);
     });
@@ -406,36 +467,94 @@ public partial class MainViewModel : ViewModelBase
     [RelayCommand(CanExecute = nameof(HasDocument))]
     private Task SaveAs() => RunSafeAsync("Save as", SaveAsCore);
 
+    /// <summary>Save as / convert: choose a format (when there is a choice), then where to save.</summary>
     private async Task SaveAsCore()
     {
-        if (Document is null) return;
-        string suggested = Path.ChangeExtension(Document.FileName, "." + Document.DefaultExtension);
+        if (Document is not { } doc) return;
+        var format = doc.SaveFormats[0];
+        if (doc.SaveFormats.Count > 1)
+        {
+            string source = doc is IsoDocument { Source: { } src }
+                ? $"Source: {src.SourceFormat}, {src.CdTracks.Count} track(s){(src.HasAudio ? " including audio" : "")}."
+                : "";
+            var dlg = new SaveFormatDialogViewModel(doc.SaveFormats, source);
+            if (!await ShowDialogAsync(dlg)) return;
+            format = dlg.Selected;
+        }
+        string suggested = Path.GetFileNameWithoutExtension(doc.FileName) + "." + format.Extension;
+        var downloads = new List<(string Name, MemoryStream Data)>();
 
         if (Storage is { CanSave: true })
         {
             var file = await Storage.SaveFilePickerAsync(new FilePickerSaveOptions
             {
-                Title = Document is IsoDocument ? "Save CD image" : "Save floppy image",
+                Title = $"Save as {format.Name}",
                 SuggestedFileName = suggested,
-                DefaultExtension = Document.DefaultExtension,
-                FileTypeChoices = Document.SaveTypes,
+                DefaultExtension = format.Extension,
+                FileTypeChoices = [format.FileType],
                 ShowOverwritePrompt = true,
             });
             if (file is null) return;
+            var folder = await file.GetParentAsync();
             await using (var stream = await file.OpenWriteAsync())
             {
                 TryTruncate(stream);
-                await Document.SaveAsync(stream);
+                await doc.SaveAsync(format, stream, file.Name, name => OpenCompanionAsync(folder, name));
             }
-            Document.File = file;
-            Document.FileName = file.Name;
+            doc.File = format == doc.SaveFormats.FirstOrDefault(f => f.Id is "iso" or "raw") ? file : null;
+            doc.FileName = file.Name;
         }
         else
         {
-            await Platform.Services.DownloadAsync(suggested, await Document.SaveToArrayAsync());
-            Document.FileName = suggested;
+            // No file system access (some browsers): offer the files as downloads.
+            var main = new MemoryStream();
+            await doc.SaveAsync(format, main, suggested, name =>
+            {
+                var ms = new NonClosingMemoryStream();
+                downloads.Add((name, ms));
+                return Task.FromResult<Stream>(ms);
+            });
+            foreach (var (name, data) in downloads) await Platform.Services.DownloadAsync(name, data.ToArray());
+            await Platform.Services.DownloadAsync(suggested, main.ToArray());
+            doc.FileName = suggested;
         }
-        AfterSave(Document.FileName);
+        AfterSave(doc.FileName);
+    }
+
+    /// <summary>Creates a file next to the saved one (the .bin of BIN/CUE), or asks where to put it.</summary>
+    private async Task<Stream> OpenCompanionAsync(IStorageFolder? folder, string name)
+    {
+        IStorageFile? file = null;
+        if (folder is not null)
+        {
+            try
+            {
+                file = await folder.CreateFileAsync(name);
+            }
+            catch (Exception)
+            {
+                file = null;
+            }
+        }
+        if (file is null && Storage is not null)
+        {
+            file = await Storage.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = $"Save {name} (the data file that goes with the .cue)",
+                SuggestedFileName = name,
+                ShowOverwritePrompt = true,
+            });
+        }
+        if (file is null) throw new OperationCanceledException("Saving was cancelled.");
+        var stream = await file.OpenWriteAsync();
+        TryTruncate(stream);
+        return stream;
+    }
+
+    private sealed class NonClosingMemoryStream : MemoryStream
+    {
+        protected override void Dispose(bool disposing) { }
+        public override ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     private static void TryTruncate(Stream stream)

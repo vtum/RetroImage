@@ -8,7 +8,7 @@ namespace RetroImage.UI.Services;
 public static class StorageHelpers
 {
     // Declared first: the file types below are built from it (static initializers run in order).
-    public static IReadOnlyList<string> CdExtensions { get; } = ["iso", "cue", "bin", "chd"];
+    public static IReadOnlyList<string> CdExtensions { get; } = ["iso", "cue", "bin", "chd", "mds", "mdf", "nrg", "ccd", "img"];
 
     public static readonly FilePickerFileType AllImages = new("Floppy and CD images")
     {
@@ -20,7 +20,7 @@ public static class StorageHelpers
         Patterns = ImageLoader.SupportedExtensions.Select(e => "*." + e).ToArray(),
     };
 
-    public static readonly FilePickerFileType CdImages = new("CD images (*.iso, *.cue, *.bin, *.chd)")
+    public static readonly FilePickerFileType CdImages = new("CD images (iso, cue+bin, chd, mds+mdf, nrg, ccd+img)")
     {
         Patterns = CdExtensions.Select(e => "*." + e).ToArray(),
     };

@@ -101,18 +101,19 @@ public abstract class VolumeDocument
 
     // ------------------------------------------------------------------ saving
 
-    public abstract string DefaultExtension { get; }
-    public abstract IReadOnlyList<FilePickerFileType> SaveTypes { get; }
+    /// <summary>Formats this image can be saved (converted) to; the first is the default.</summary>
+    public abstract IReadOnlyList<SaveFormat> SaveFormats { get; }
+
+    /// <summary>True when Save can overwrite the original file in its own format.</summary>
     public abstract bool CanSaveInPlace { get; }
 
-    /// <summary>Writes the image. Implementations may rebuild (ISO) and reload their own state.</summary>
-    public abstract Task SaveAsync(Stream output);
-
-    /// <summary>Returns the saved image as bytes (used for browser downloads).</summary>
-    public async Task<byte[]> SaveToArrayAsync()
-    {
-        var ms = new MemoryStream();
-        await SaveAsync(ms);
-        return ms.ToArray();
-    }
+    /// <summary>
+    /// Writes the image in <paramref name="format"/>. <paramref name="openCompanion"/>
+    /// opens additional files the format needs (the .bin of a BIN/CUE pair).
+    /// Implementations may rebuild (ISO) and reload their own state.
+    /// </summary>
+    public abstract Task SaveAsync(SaveFormat format, Stream output, string outputName, Func<string, Task<Stream>> openCompanion);
 }
+
+/// <summary>An output format offered by Save as.</summary>
+public sealed record SaveFormat(string Id, string Name, string Description, string Extension, FilePickerFileType FileType, string? CompanionExtension = null);

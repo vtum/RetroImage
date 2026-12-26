@@ -234,7 +234,7 @@ public sealed partial class FileBrowserViewModel(MainViewModel main) : ViewModel
         {
             var files = dropped.OfType<IStorageFile>().ToList();
             bool allImages = files.Count == dropped.Count && files.Count > 0 && files.All(f => IsImageFile(f.Name)) &&
-                             (files.Count == 1 || files.Any(f => Ext(f.Name) == "cue"));
+                             (files.Count == 1 || files.Any(f => Ext(f.Name) is "cue" or "mds" or "ccd"));
             if (main.Document is null)
             {
                 if (allImages) await main.OpenFilesAsync(files);

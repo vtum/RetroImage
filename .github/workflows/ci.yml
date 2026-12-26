@@ -63,10 +63,11 @@ jobs:
           chdman createcd -i chd/mixed.cue -o chd/mixed.chd
           chdman createcd -i chd/data.cue -o chd/cdzs.chd -c cdzs || echo "this chdman has no zstd codec"
           for f in chd/*.chd; do echo "== $f"; chdman info -i "$f" | grep -E "Compression|Hunk|Metadata" | head -6; done
-      - name: Test CHD reading
+      - name: Test CHD reading and conversion against chdman / independent output
         env:
           RETROIMAGE_CHD_DIR: ${{ github.workspace }}/chd
-        run: dotnet test tests/RetroImage.Core.Tests -c Release --no-build --filter "FullyQualifiedName~ChdTests"
+          RETROIMAGE_SAMPLES_DIR: ${{ github.workspace }}/samples
+        run: dotnet test tests/RetroImage.Core.Tests -c Release --no-build --filter "FullyQualifiedName~ChdTests|FullyQualifiedName~ConversionTests"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

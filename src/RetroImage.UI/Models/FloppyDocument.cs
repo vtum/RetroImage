@@ -164,15 +164,16 @@ public sealed class FloppyDocument : VolumeDocument
 
     // ------------------------------------------------------------------ saving
 
-    public override string DefaultExtension => "img";
+    public static readonly SaveFormat RawFormat = new("raw", "Raw floppy image (.img / .ima / .vfd / .flp)",
+        "A plain sector dump, used by emulators, Gotek/FlashFloppy and WinImage. The extension does not change the content.",
+        "img", new FilePickerFileType("Raw floppy image") { Patterns = ["*.img", "*.ima", "*.vfd", "*.flp"] });
 
-    public override IReadOnlyList<FilePickerFileType> SaveTypes =>
-        [StorageHelpers.RawImage, StorageHelpers.ImaImage, StorageHelpers.VfdImage];
+    public override IReadOnlyList<SaveFormat> SaveFormats => [RawFormat];
 
     /// <summary>Only raw images are written back to their original file (IMD is saved as raw).</summary>
     public override bool CanSaveInPlace => File is not null && Image.SourceFormat == "Raw";
 
-    public override async Task SaveAsync(Stream output)
+    public override async Task SaveAsync(SaveFormat format, Stream output, string outputName, Func<string, Task<Stream>> openCompanion)
     {
         await output.WriteAsync(Image.Data);
         IsDirty = false;

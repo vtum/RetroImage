@@ -334,24 +334,59 @@ public sealed class IsoDocument : VolumeDocument
 
     // ------------------------------------------------------------------ saving
 
-    public override string DefaultExtension => "iso";
-    public override IReadOnlyList<FilePickerFileType> SaveTypes => [StorageHelpers.IsoImage];
+    public static readonly SaveFormat IsoFormat = new("iso", "ISO image (.iso)",
+        "The data track as 2048-byte sectors. The most widely supported format; audio tracks are left out.",
+        "iso", new FilePickerFileType("ISO 9660 CD image") { Patterns = ["*.iso"] });
+
+    public static readonly SaveFormat BinCueFormat = new("bincue", "BIN/CUE (.cue + .bin)",
+        "Raw 2352-byte sectors of every track, including CD audio, plus a .cue track list. Best for games with music tracks.",
+        "cue", new FilePickerFileType("Cue sheet (with .bin)") { Patterns = ["*.cue"] }, CompanionExtension: "bin");
+
+    public override IReadOnlyList<SaveFormat> SaveFormats =>
+        Source?.HasAudio == true ? [BinCueFormat, IsoFormat] : [IsoFormat, BinCueFormat];
+
     public override bool CanSaveInPlace => File is not null && Source?.SourceFormat == "ISO";
 
-    public override async Task SaveAsync(Stream output)
+    public override async Task SaveAsync(SaveFormat format, Stream output, string outputName, Func<string, Task<Stream>> openCompanion)
     {
-        var writer = new ChunkedData.Writer();
-        var tree = Tree;
-        var options = Options;
-        var result = await Task.Run(() => IsoBuilder.Build(tree, options, writer));
-        var data = writer.ToChunkedData();
-        await data.CopyToAsync(output);
+        // Unchanged images are copied sector for sector (exact conversion); edited ones are rebuilt first.
+        OpticalImage image;
+        ChunkedData? rebuilt = null;
+        if (IsDirty || Source is null)
+        {
+            var writer = new ChunkedData.Writer();
+            var tree = Tree;
+            var options = Options;
+            var result = await Task.Run(() => IsoBuilder.Build(tree, options, writer));
+            LastBuildWarnings.Clear();
+            LastBuildWarnings.AddRange(result.Warnings);
+            rebuilt = writer.ToChunkedData();
+            image = Source is null ? OpticalImage.FromIso(rebuilt) : Source.WithDataTrack(rebuilt);
+        }
+        else
+        {
+            LastBuildWarnings.Clear();
+            image = Source;
+        }
 
-        LastBuildWarnings.Clear();
-        LastBuildWarnings.AddRange(result.Warnings);
+        if (format == BinCueFormat)
+        {
+            string binName = Path.ChangeExtension(Path.GetFileName(outputName), ".bin");
+            string cue;
+            await using (var bin = await openCompanion(binName))
+                cue = await Task.Run(() => CdImageWriter.WriteBinCue(image, bin, binName));
+            await output.WriteAsync(System.Text.Encoding.UTF8.GetBytes(cue));
+        }
+        else
+        {
+            if (rebuilt is not null) await rebuilt.CopyToAsync(output);
+            else await Task.Run(() => CdImageWriter.WriteIso(image, output));
+        }
+
         // Continue from the image just written, so sectors and checks match the file.
-        Load(OpticalImage.FromIso(data));
-        Options = options;
+        var options2 = Options;
+        if (rebuilt is not null) Load(format == IsoFormat ? OpticalImage.FromIso(rebuilt) : image);
+        Options = options2;
         _dirty = false;
     }
 }

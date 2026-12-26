@@ -13,6 +13,9 @@ public sealed class CueTrack
     public required string FileName { get; init; }
     public List<CueIndex> Indexes { get; } = [];
 
+    /// <summary>Pregap given by a PREGAP command (not stored in the file), in frames.</summary>
+    public long PregapFrames { get; set; }
+
     public bool IsData => !Mode.Equals("AUDIO", StringComparison.OrdinalIgnoreCase) &&
                           !Mode.StartsWith("CDG", StringComparison.OrdinalIgnoreCase);
 
@@ -67,6 +70,9 @@ public sealed class CueSheet
                         FileName = currentFile,
                     };
                     cue.Tracks.Add(track);
+                    break;
+                case "PREGAP" when tokens.Count >= 2 && track is not null:
+                    if (TryParseMsf(tokens[1], out var gap)) track.PregapFrames = gap;
                     break;
                 case "INDEX" when tokens.Count >= 3 && track is not null:
                     if (int.TryParse(tokens[1], out var idx) && TryParseMsf(tokens[2], out var frame))
