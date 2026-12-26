@@ -7,10 +7,25 @@ namespace RetroImage.UI.Services;
 /// <summary>Helpers around Avalonia's storage API (works on desktop and in the browser).</summary>
 public static class StorageHelpers
 {
+    // Declared first: the file types below are built from it (static initializers run in order).
+    public static IReadOnlyList<string> CdExtensions { get; } = ["iso", "cue", "bin", "chd"];
+
+    public static readonly FilePickerFileType AllImages = new("Floppy and CD images")
+    {
+        Patterns = ImageLoader.SupportedExtensions.Concat(CdExtensions).Distinct().Select(e => "*." + e).ToArray(),
+    };
+
     public static readonly FilePickerFileType DiskImages = new("Floppy disk images")
     {
         Patterns = ImageLoader.SupportedExtensions.Select(e => "*." + e).ToArray(),
     };
+
+    public static readonly FilePickerFileType CdImages = new("CD images (*.iso, *.cue, *.bin, *.chd)")
+    {
+        Patterns = CdExtensions.Select(e => "*." + e).ToArray(),
+    };
+
+    public static readonly FilePickerFileType IsoImage = new("ISO 9660 CD image (*.iso)") { Patterns = ["*.iso"] };
 
     public static readonly FilePickerFileType RawImage = new("Raw floppy image (*.img)") { Patterns = ["*.img"] };
     public static readonly FilePickerFileType ImaImage = new("Raw floppy image (*.ima)") { Patterns = ["*.ima"] };

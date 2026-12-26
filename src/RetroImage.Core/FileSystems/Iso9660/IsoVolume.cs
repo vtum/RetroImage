@@ -347,12 +347,12 @@ public sealed class IsoVolume
     }
 
     private Dictionary<long, (string Name, long ParentExtent)>? _primaryFiles;
-    private Dictionary<long, string>? _primaryDirs;
+    private Dictionary<long, (string Name, long ParentExtent)>? _primaryDirs;
 
     /// <summary>
-    /// Walks the primary (ISO 9660) tree once, recording each file's name and parent
-    /// directory by file extent. Joliet and primary trees share file extents, which
-    /// is how a Joliet entry finds its 8.3 name.
+    /// Walks the primary (ISO 9660) tree once, recording each file's and directory's
+    /// name and parent. Joliet and primary trees share file extents, which is how a
+    /// Joliet entry finds its 8.3 name.
     /// </summary>
     private void BuildPrimaryIndex()
     {
@@ -373,7 +373,7 @@ public sealed class IsoVolume
                     if (r.IsSelf || r.IsParent) continue;
                     if (r.IsDirectory)
                     {
-                        _primaryDirs.TryAdd(r.Extent, r.Identifier);
+                        _primaryDirs.TryAdd(r.Extent, (r.Identifier, dir.Extent));
                         queue.Enqueue(r);
                     }
                     else if (r.DataLength > 0)
@@ -395,17 +395,44 @@ public sealed class IsoVolume
         BuildPrimaryIndex();
         if (!jolietRecord.IsDirectory)
             return _primaryFiles!.TryGetValue(jolietRecord.Extent, out var f) ? f.Name : "";
-        try
+
+        // Find the first file anywhere below the directory, then climb the primary tree
+        // the same number of levels from that file's directory.
+        var queue = new Queue<(IsoDirectoryRecord Dir, int Depth)>();
+        queue.Enqueue((jolietRecord, 0));
+        int visited = 0;
+        while (queue.Count > 0 && visited++ < 256)
         {
-            // A directory is matched through the first non-empty file it contains.
-            foreach (var (r, _, _) in ReadRecords(jolietRecord.Extent, jolietRecord.DataLength, true))
-                if (!r.IsDirectory && r.DataLength > 0 && _primaryFiles!.TryGetValue(r.Extent, out var file))
-                    return _primaryDirs!.TryGetValue(file.ParentExtent, out var dirName) ? dirName : "";
+            var (dir, depth) = queue.Dequeue();
+            List<(IsoDirectoryRecord Record, long Sector, int Offset)> records;
+            try
+            {
+                records = ReadRecords(dir.Extent, dir.DataLength, true);
+            }
+            catch (InvalidDataException)
+            {
+                continue;
+            }
+            foreach (var (r, _, _) in records)
+            {
+                if (r.IsSelf || r.IsParent) continue;
+                if (r.IsDirectory) queue.Enqueue((r, depth + 1));
+                else if (r.DataLength > 0 && _primaryFiles!.TryGetValue(r.Extent, out var file))
+                {
+                    long extent = file.ParentExtent;
+                    for (int i = 0; i < depth; i++)
+                    {
+                        if (!_primaryDirs!.TryGetValue(extent, out var up)) return "";
+                        extent = up.ParentExtent;
+                    }
+                    return _primaryDirs!.TryGetValue(extent, out var match) ? match.Name : "";
+                }
+            }
         }
-        catch (InvalidDataException)
-        {
-        }
-        return "";
+
+        // No files below it (an empty folder): fall back to a primary directory with the same name.
+        string upper = jolietRecord.Identifier.ToUpperInvariant();
+        return _primaryDirs!.Values.Any(d => d.Name == upper) ? upper : "";
     }
 
     // ------------------------------------------------------------------ Rock Ridge

@@ -3,6 +3,11 @@
              x:Class="RetroImage.UI.App"
              RequestedThemeVariant="Default">
     <!-- "Default" follows the system light/dark setting. -->
+    <Application.Resources>
+        <!-- Bundled so hex views line up everywhere (the browser has no system fonts). SIL OFL, see Assets/Fonts/OFL.txt -->
+        <FontFamily x:Key="MonoFont">avares://RetroImage.UI/Assets/Fonts#JetBrains Mono</FontFamily>
+    </Application.Resources>
+
     <Application.Styles>
         <FluentTheme />
         <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml" />

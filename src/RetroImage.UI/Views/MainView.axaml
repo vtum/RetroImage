@@ -15,6 +15,7 @@
 
     <UserControl.KeyBindings>
         <KeyBinding Gesture="Ctrl+N" Command="{Binding NewDiskCommand}" />
+        <KeyBinding Gesture="Ctrl+Shift+N" Command="{Binding NewIsoCommand}" />
         <KeyBinding Gesture="Ctrl+O" Command="{Binding OpenCommand}" />
         <KeyBinding Gesture="Ctrl+S" Command="{Binding SaveCommand}" />
         <KeyBinding Gesture="Ctrl+Shift+S" Command="{Binding SaveAsCommand}" />
@@ -25,8 +26,8 @@
             <Setter Property="Padding" Value="10,5" />
             <Setter Property="Margin" Value="0,0,4,0" />
         </Style>
-        <Style Selector="TextBlock.mono">
-            <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, Menlo, monospace" />
+        <Style Selector=":is(TextBlock).mono">
+            <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
         </Style>
         <Style Selector="Border.separator">
             <Setter Property="Width" Value="1" />
@@ -40,32 +41,45 @@
     </UserControl.Styles>
 
     <Grid RowDefinitions="Auto,*,Auto">
-        <!-- Toolbar -->
-        <Border Grid.Row="0" Padding="8,6" BorderThickness="0,0,0,1"
-                BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
-            <WrapPanel Orientation="Horizontal">
-                <Button Classes="tool" Content="New disk…" Command="{Binding NewDiskCommand}" ToolTip.Tip="Create a blank formatted disk (Ctrl+N)" />
-                <Button Classes="tool" Content="From files…" Command="{Binding CreateFromFilesCommand}" ToolTip.Tip="Create a disk containing files or a folder" />
-                <Button Classes="tool" Content="Open…" Command="{Binding OpenCommand}" ToolTip.Tip="Open a disk image (Ctrl+O)" />
-                <Button Classes="tool" Content="Save" Command="{Binding SaveCommand}" ToolTip.Tip="Save (Ctrl+S)" />
-                <Button Classes="tool" Content="Save as…" Command="{Binding SaveAsCommand}" ToolTip.Tip="Save as a raw .img/.ima/.vfd image (Ctrl+Shift+S)" />
-                <Button Classes="tool" Content="Close" Command="{Binding CloseCommand}" />
-                <Border Classes="separator" />
-                <Button Classes="tool" Content="Format…" Command="{Binding FormatCommand}" ToolTip.Tip="Erase and format the disk, optionally changing its size" />
-            </WrapPanel>
+        <!-- Menu -->
+        <Border Grid.Row="0" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
+            <Menu Padding="4,2">
+                <MenuItem Header="_File">
+                    <MenuItem Header="New _floppy disk…" Command="{Binding NewDiskCommand}" InputGesture="Ctrl+N" />
+                    <MenuItem Header="New _CD image (ISO)…" Command="{Binding NewIsoCommand}" InputGesture="Ctrl+Shift+N" />
+                    <Separator />
+                    <MenuItem Header="Floppy from files…" Command="{Binding CreateFromFilesCommand}" />
+                    <MenuItem Header="CD image from files…" Command="{Binding CreateIsoFromFilesCommand}" />
+                    <Separator />
+                    <MenuItem Header="_Open…" Command="{Binding OpenCommand}" InputGesture="Ctrl+O" />
+                    <MenuItem Header="_Save" Command="{Binding SaveCommand}" InputGesture="Ctrl+S" />
+                    <MenuItem Header="Save _as…" Command="{Binding SaveAsCommand}" InputGesture="Ctrl+Shift+S" />
+                    <MenuItem Header="_Close" Command="{Binding CloseCommand}" />
+                </MenuItem>
+                <MenuItem Header="_Disk" IsVisible="{Binding HasDocument}">
+                    <MenuItem Header="_Format…" Command="{Binding FormatCommand}" IsVisible="{Binding IsFloppy}" />
+                    <MenuItem Header="Volume _label…" Command="{Binding Info.ChangeLabelCommand}" IsVisible="{Binding IsFloppy}" />
+                    <MenuItem Header="Toggle long file names" Command="{Binding Info.ToggleLongNamesCommand}" IsVisible="{Binding IsFloppy}" />
+                    <MenuItem Header="Make _bootable CD from this floppy…" Command="{Binding MakeBootableCdCommand}" IsVisible="{Binding IsFloppy}" />
+                    <MenuItem Header="CD image _settings…" Command="{Binding IsoSettingsCommand}" IsVisible="{Binding IsIso}" />
+                    <MenuItem Header="_Extract boot image…" Command="{Binding ExtractBootImageCommand}" IsVisible="{Binding IsIso}" />
+                    <Separator />
+                    <MenuItem Header="_Check disk" Command="{Binding Check.RunCheckCommand}" />
+                </MenuItem>
+            </Menu>
         </Border>
 
         <!-- Welcome screen -->
         <StackPanel Grid.Row="1" IsVisible="{Binding !HasDocument}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="16" MaxWidth="520">
             <TextBlock Text="RetroImage" FontSize="32" FontWeight="Bold" HorizontalAlignment="Center" />
-            <TextBlock Text="Create, edit and repair floppy disk images for DOS PCs, emulators and Gotek drives."
+            <TextBlock Text="Create, edit and repair floppy disk and CD images for DOS PCs, emulators and Gotek drives."
                        TextWrapping="Wrap" TextAlignment="Center" Opacity="0.8" />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8">
-                <Button Content="New blank disk" Command="{Binding NewDiskCommand}" Padding="16,10" />
-                <Button Content="Disk from files" Command="{Binding CreateFromFilesCommand}" Padding="16,10" />
+                <Button Content="New floppy" Command="{Binding NewDiskCommand}" Padding="16,10" />
+                <Button Content="New CD image" Command="{Binding NewIsoCommand}" Padding="16,10" />
                 <Button Content="Open image" Command="{Binding OpenCommand}" Padding="16,10" Classes="accent" />
             </StackPanel>
-            <TextBlock Text="Or drop an image file (.img .ima .vfd .flp .dsk .imd) — or files to put on a new disk — anywhere in this window."
+            <TextBlock Text="Or drop an image (.img .ima .vfd .flp .dsk .imd .iso, or .cue with its .bin) — or files to put on a new floppy — anywhere in this window. More options are in the File menu."
                        TextWrapping="Wrap" TextAlignment="Center" Opacity="0.6" FontSize="12" />
         </StackPanel>
 
@@ -134,9 +148,9 @@
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
                                 <DataGridTextColumn Header="Size" x:DataType="vm:FileItemViewModel" Binding="{Binding SizeText}" SortMemberPath="SortSize" Width="110" />
-                                <DataGridTextColumn Header="Modified" x:DataType="vm:FileItemViewModel" Binding="{Binding ModifiedText}" SortMemberPath="SortModified" Width="140" />
-                                <DataGridTextColumn Header="Attr" x:DataType="vm:FileItemViewModel" Binding="{Binding AttributesText}" Width="70" FontFamily="Cascadia Mono, Consolas, Menlo, monospace" />
-                                <DataGridTextColumn Header="8.3 name" x:DataType="vm:FileItemViewModel" Binding="{Binding ShortName}" Width="130" FontFamily="Cascadia Mono, Consolas, Menlo, monospace" />
+                                <DataGridTextColumn Header="Modified" x:DataType="vm:FileItemViewModel" Binding="{Binding ModifiedText}" SortMemberPath="SortModified" Width="160" />
+                                <DataGridTextColumn Header="Attr" x:DataType="vm:FileItemViewModel" Binding="{Binding AttributesText}" Width="70" FontFamily="{StaticResource MonoFont}" />
+                                <DataGridTextColumn Header="DOS name" x:DataType="vm:FileItemViewModel" Binding="{Binding AltName}" Width="140" FontFamily="{StaticResource MonoFont}" />
                             </DataGrid.Columns>
                         </DataGrid>
                     </DockPanel>
@@ -145,11 +159,16 @@
 
             <TabItem Header="Disk info">
                 <DockPanel Margin="12">
-                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="6" Margin="0,0,0,8" IsVisible="{Binding HasFileSystem}">
-                        <Button Content="Change volume label…" Command="{Binding Info.ChangeLabelCommand}" />
-                        <Button Content="Toggle long file names" Command="{Binding Info.ToggleLongNamesCommand}"
+                    <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <Button Classes="tool" Content="Change volume label…" Command="{Binding Info.ChangeLabelCommand}" IsVisible="{Binding IsFloppy}" />
+                        <Button Classes="tool" Content="Toggle long file names" Command="{Binding Info.ToggleLongNamesCommand}" IsVisible="{Binding IsFloppy}"
                                 ToolTip.Tip="Turn off for disks used with DOS before Windows 95: new files then get 8.3 names only." />
-                    </StackPanel>
+                        <Button Classes="tool" Content="Make bootable CD…" Command="{Binding MakeBootableCdCommand}" IsVisible="{Binding IsFloppy}"
+                                ToolTip.Tip="Create a CD image that boots from this floppy (El Torito floppy emulation)" />
+                        <Button Classes="tool" Content="CD image settings…" Command="{Binding IsoSettingsCommand}" IsVisible="{Binding IsIso}"
+                                ToolTip.Tip="Volume ID, DOS-compatible names, Joliet and boot image" />
+                        <Button Classes="tool" Content="Extract boot image…" Command="{Binding ExtractBootImageCommand}" IsVisible="{Binding IsIso}" />
+                    </WrapPanel>
                     <DataGrid ItemsSource="{Binding Info.Rows}" IsReadOnly="True" GridLinesVisibility="Horizontal" HeadersVisibility="Column" CanUserSortColumns="False">
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="Section" x:DataType="vm:InfoRow" Binding="{Binding Group}" Width="160" />
@@ -165,7 +184,7 @@
                     <StackPanel DockPanel.Dock="Top" Spacing="8" Margin="0,0,0,8">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <Button Content="Check now" Command="{Binding Check.RunCheckCommand}" Classes="accent" />
-                            <Button Content="Repair all" Command="{Binding Check.RepairAllCommand}" IsVisible="{Binding Check.HasRun}"
+                            <Button Content="Repair all" Command="{Binding Check.RepairAllCommand}" IsVisible="{Binding Check.CanRepair}"
                                     ToolTip.Tip="Apply the first suggested repair for every problem" />
                         </StackPanel>
                         <TextBlock Text="{Binding Check.Summary}" FontWeight="SemiBold" TextWrapping="Wrap" />
@@ -217,19 +236,30 @@
                         <Button Classes="tool" Content="▶" Command="{Binding Sectors.NextCommand}" ToolTip.Tip="Next sector" />
                         <Button Classes="tool" Content="Last" Command="{Binding Sectors.LastCommand}" ToolTip.Tip="Last sector" />
                         <Border Classes="separator" />
-                        <Button Classes="tool" Content="FAT" Command="{Binding Sectors.GoToFatCommand}" />
-                        <Button Classes="tool" Content="Root dir" Command="{Binding Sectors.GoToRootCommand}" />
-                        <Button Classes="tool" Content="Data" Command="{Binding Sectors.GoToDataCommand}" />
+                        <ItemsControl ItemsSource="{Binding Sectors.Bookmarks}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="vm:SectorBookmark">
+                                    <Button Classes="tool" Content="{Binding Label}" Command="{Binding Command}" />
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                         <Border Classes="separator" />
-                        <TextBox Text="{Binding Sectors.GoToText}" Width="140" Watermark="123 · c45 · 10/1/5"
+                        <TextBox Text="{Binding Sectors.GoToText}" Width="140" Watermark="sector · c45 · 10/1/5"
                                  ToolTip.Tip="Sector number, c + cluster number, or cylinder/head/sector">
                             <TextBox.KeyBindings>
-                                <KeyBinding Gesture="Enter" Command="{Binding Sectors.GoToCommand}" />
+                                <KeyBinding Gesture="Enter" Command="{Binding Sectors.GoToInputCommand}" />
                             </TextBox.KeyBindings>
                         </TextBox>
-                        <Button Classes="tool" Content="Go" Command="{Binding Sectors.GoToCommand}" Margin="4,0,0,0" />
+                        <Button Classes="tool" Content="Go" Command="{Binding Sectors.GoToInputCommand}" Margin="4,0,0,0" />
                     </WrapPanel>
                     <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8" Spacing="2">
+                        <TextBlock Text="{Binding Sectors.Note}" IsVisible="{Binding Sectors.Note, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                   Foreground="#9D5D00" TextWrapping="Wrap" />
                         <TextBlock Text="{Binding Sectors.PositionText}" Classes="mono" />
                         <TextBlock Text="{Binding Sectors.Description}" FontWeight="SemiBold" />
                     </StackPanel>
@@ -244,7 +274,7 @@
         <Border Grid.Row="2" Padding="8,4" BorderThickness="0,1,0,0"
                 BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
             <DockPanel>
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasFileSystem}">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasSpace}">
                     <ProgressBar Minimum="0" Maximum="100" Value="{Binding UsedPercent}" Width="140" VerticalAlignment="Center" />
                     <TextBlock Text="{Binding SpaceText}" VerticalAlignment="Center" FontSize="12" />
                 </StackPanel>
@@ -300,6 +330,33 @@
                                     <CheckBox Grid.Row="5" Grid.Column="1" IsChecked="{Binding WriteBootCode}" Content="Write boot code (shows 'Non-system disk' when booted)" />
                                     <CheckBox Grid.Row="6" Grid.Column="1" IsChecked="{Binding UseLongNames}" Content="Use long file names (Windows 95+); off = 8.3 names only" />
                                     <CheckBox Grid.Row="7" Grid.Column="1" IsChecked="{Binding Quick}" IsVisible="{Binding ShowQuick}" Content="Quick format (do not wipe the data area)" />
+                                </Grid>
+                            </DataTemplate>
+                            <DataTemplate DataType="dlg:IsoSettingsDialogViewModel">
+                                <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="8">
+                                    <TextBlock Grid.Row="0" Text="Volume ID" VerticalAlignment="Center" />
+                                    <TextBox Grid.Row="0" Grid.Column="1" Text="{Binding VolumeId}" MaxLength="32" Watermark="CDROM"
+                                             ToolTip.Tip="The disc label shown by DIR. Up to 32 characters; use A–Z, 0–9 and _ for DOS." />
+                                    <TextBlock Grid.Row="1" Text="Publisher" VerticalAlignment="Center" />
+                                    <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding PublisherId}" MaxLength="128" />
+                                    <TextBlock Grid.Row="2" Text="Prepared by" VerticalAlignment="Center" />
+                                    <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding PreparerId}" MaxLength="128" />
+                                    <TextBlock Grid.Row="3" Text="Application" VerticalAlignment="Center" />
+                                    <TextBox Grid.Row="3" Grid.Column="1" Text="{Binding ApplicationId}" MaxLength="128" />
+                                    <CheckBox Grid.Row="4" Grid.Column="1" IsChecked="{Binding DosNames}"
+                                              Content="DOS-compatible names (ISO 9660 level 1, 8.3 — needed by MSCDEX)" />
+                                    <CheckBox Grid.Row="5" Grid.Column="1" IsChecked="{Binding Joliet}"
+                                              Content="Joliet long names (Windows 95 and later, Linux, macOS)" />
+                                    <TextBlock Grid.Row="6" Text="Boot" VerticalAlignment="Top" Margin="0,6,0,0" />
+                                    <StackPanel Grid.Row="6" Grid.Column="1" Spacing="4">
+                                        <RadioButton GroupName="boot" IsChecked="{Binding IsBootNone}" Content="Not bootable" />
+                                        <RadioButton GroupName="boot" IsChecked="{Binding IsBootKeep}" Content="{Binding ExistingBootText}" IsVisible="{Binding HasExistingBoot}" />
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <RadioButton GroupName="boot" IsChecked="{Binding IsBootFile}" Content="Boot image file:" />
+                                            <Button Content="Choose…" Command="{Binding ChooseBootFileCommand}" />
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding BootSummary}" TextWrapping="Wrap" FontSize="12" Opacity="0.75" Margin="28,0,0,0" />
+                                    </StackPanel>
                                 </Grid>
                             </DataTemplate>
                             <DataTemplate DataType="dlg:PropertiesDialogViewModel">

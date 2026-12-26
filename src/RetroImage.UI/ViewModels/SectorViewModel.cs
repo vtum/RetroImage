@@ -1,16 +1,15 @@
+using System.Collections.ObjectModel;
 using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using RetroImage.Core.FileSystems.Fat12;
-using RetroImage.Core.Geometry;
 
 namespace RetroImage.UI.ViewModels;
 
-/// <summary>Hex/ASCII view of a single sector with LBA, CHS and cluster navigation.</summary>
+public sealed record SectorBookmark(string Label, long Lba, IRelayCommand Command);
+
+/// <summary>Hex/ASCII view of a single sector with sector, C/H/S (or MSF) and cluster navigation.</summary>
 public sealed partial class SectorViewModel(MainViewModel main) : ViewModelBase
 {
-    private DiskMap? _map;
-
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(PreviousCommand), nameof(NextCommand))]
     private long _lba;
@@ -19,8 +18,11 @@ public sealed partial class SectorViewModel(MainViewModel main) : ViewModelBase
     [ObservableProperty] private string _description = "";
     [ObservableProperty] private string _positionText = "";
     [ObservableProperty] private string _goToText = "";
+    [ObservableProperty] private string? _note;
 
-    public long SectorCount => main.Document?.Image.SectorCount ?? 0;
+    public ObservableCollection<SectorBookmark> Bookmarks { get; } = [];
+
+    public long SectorCount => main.Document?.SectorCount ?? 0;
 
     public void Reset()
     {
@@ -31,36 +33,58 @@ public sealed partial class SectorViewModel(MainViewModel main) : ViewModelBase
     public void Refresh()
     {
         var doc = main.Document;
+        Bookmarks.Clear();
         if (doc is null)
         {
             HexText = Description = PositionText = "";
-            _map = null;
+            Note = null;
             return;
         }
-        _map = doc.FileSystem is null ? null : new DiskMap(doc.FileSystem);
+        foreach (var (label, lba) in doc.Bookmarks)
+        {
+            long target = lba;
+            Bookmarks.Add(new SectorBookmark(label, target, new RelayCommand(() => GoTo(target))));
+        }
+        Note = doc.SectorViewNote;
         if (Lba >= SectorCount) Lba = Math.Max(0, SectorCount - 1);
         Render();
+        PreviousCommand.NotifyCanExecuteChanged();
+        NextCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnLbaChanged(long value) => Render();
 
-    private DiskGeometry? Geometry =>
-        main.Document?.Image.Geometry ?? main.Document?.FileSystem?.Bpb.ToGeometry();
+    public void GoTo(long lba) => Lba = Math.Clamp(lba, 0, Math.Max(0, SectorCount - 1));
 
     private void Render()
     {
         var doc = main.Document;
-        if (doc is null || SectorCount == 0) return;
-        var bytes = doc.Image.ReadSector(Lba);
+        if (doc is null || SectorCount == 0)
+        {
+            HexText = "";
+            PositionText = "";
+            Description = "";
+            return;
+        }
 
-        var sb = new StringBuilder();
+        byte[] bytes;
+        try
+        {
+            bytes = doc.ReadSector(Lba);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentOutOfRangeException)
+        {
+            HexText = "";
+            Description = "Cannot read this sector: " + ex.Message;
+            return;
+        }
+
+        var sb = new StringBuilder(bytes.Length * 4);
         for (int row = 0; row < bytes.Length; row += 16)
         {
             sb.Append(row.ToString("X3")).Append("  ");
             for (int i = 0; i < 16; i++)
-            {
                 sb.Append(bytes[row + i].ToString("X2")).Append(i == 7 ? "  " : " ");
-            }
             sb.Append(' ');
             for (int i = 0; i < 16; i++)
             {
@@ -71,9 +95,16 @@ public sealed partial class SectorViewModel(MainViewModel main) : ViewModelBase
         }
         HexText = sb.ToString();
 
-        string chs = Geometry is { } g ? $"  ·  C/H/S {g.LbaToChs(Lba).Cylinder}/{g.LbaToChs(Lba).Head}/{g.LbaToChs(Lba).Sector}" : "";
-        PositionText = $"Sector {Lba} of {SectorCount - 1}  ·  offset {Lba * doc.Image.BytesPerSector:X6}h{chs}";
-        Description = _map?.Describe(Lba) ?? (Lba == 0 ? "Boot sector" : "File system not mounted");
+        string chs = doc.ChsText(Lba) is { } c ? $"  ·  {c}" : "";
+        PositionText = $"Sector {Lba} of {SectorCount - 1}  ·  offset {Lba * doc.SectorSize:X8}h  ·  {doc.SectorSize} bytes{chs}";
+        try
+        {
+            Description = doc.DescribeSector(Lba);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentOutOfRangeException)
+        {
+            Description = "";
+        }
     }
 
     private bool CanGoPrevious => Lba > 0;
@@ -81,53 +112,31 @@ public sealed partial class SectorViewModel(MainViewModel main) : ViewModelBase
 
     [RelayCommand(CanExecute = nameof(CanGoPrevious))] private void Previous() => Lba--;
     [RelayCommand(CanExecute = nameof(CanGoNext))] private void Next() => Lba++;
-    [RelayCommand] private void First() => Lba = 0;
-    [RelayCommand] private void Last() => Lba = Math.Max(0, SectorCount - 1);
+    [RelayCommand] private void First() => GoTo(0);
+    [RelayCommand] private void Last() => GoTo(SectorCount - 1);
 
+    /// <summary>Accepts "123" (sector), "c45" (floppy cluster) or "10/1/5" (floppy C/H/S).</summary>
     [RelayCommand]
-    private void GoToFat()
-    {
-        if (main.Document?.FileSystem is { } fs) Lba = fs.Bpb.FirstFatSector;
-    }
-
-    [RelayCommand]
-    private void GoToRoot()
-    {
-        if (main.Document?.FileSystem is { } fs) Lba = fs.Bpb.FirstRootDirSector;
-    }
-
-    [RelayCommand]
-    private void GoToData()
-    {
-        if (main.Document?.FileSystem is { } fs) Lba = fs.Bpb.FirstDataSector;
-    }
-
-    public void GoToCluster(int cluster)
-    {
-        if (main.Document?.FileSystem is { } fs) Lba = Math.Min(fs.ClusterToLba(cluster), SectorCount - 1);
-    }
-
-    /// <summary>Accepts "123" (LBA), "c45" (cluster) or "10/1/5" (C/H/S).</summary>
-    [RelayCommand]
-    private void GoTo()
+    private void GoToInput()
     {
         string text = GoToText.Trim();
-        if (text.Length == 0) return;
+        var doc = main.Document;
+        if (text.Length == 0 || doc is null) return;
         try
         {
             if (text.StartsWith('c') || text.StartsWith('C'))
             {
-                GoToCluster(int.Parse(text[1..]));
+                if (doc.ClusterToLba(int.Parse(text[1..])) is long lba) GoTo(lba);
+                else main.Status = "Clusters only exist on floppy images.";
                 return;
             }
             var parts = text.Split('/', ',');
-            if (parts.Length == 3 && Geometry is { } g)
+            if (parts.Length == 3 && doc is Models.FloppyDocument { Image.Geometry: { } g })
             {
-                long lba = g.ChsToLba(int.Parse(parts[0]), int.Parse(parts[1]), int.Parse(parts[2]));
-                Lba = Math.Clamp(lba, 0, SectorCount - 1);
+                GoTo(g.ChsToLba(int.Parse(parts[0]), int.Parse(parts[1]), int.Parse(parts[2])));
                 return;
             }
-            Lba = Math.Clamp(long.Parse(text), 0, SectorCount - 1);
+            GoTo(long.Parse(text));
         }
         catch (FormatException)
         {

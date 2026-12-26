@@ -71,4 +71,64 @@ public sealed class ChunkedData
         Read(offset, result);
         return result;
     }
+
+    public async Task CopyToAsync(Stream destination, CancellationToken cancellationToken = default)
+    {
+        foreach (var chunk in _chunks) await destination.WriteAsync(chunk, cancellationToken);
+    }
+
+    /// <summary>Copies everything into one array (only for data below 2 GB).</summary>
+    public byte[] ToArray()
+    {
+        if (Length > Array.MaxLength) throw new IOException("The data is too large for a single array.");
+        var result = new byte[Length];
+        Read(0, result);
+        return result;
+    }
+
+    /// <summary>A write-only stream that collects its output as <see cref="ChunkedData"/>.</summary>
+    public sealed class Writer : Stream
+    {
+        private readonly List<byte[]> _chunks = [];
+        private byte[] _current = new byte[ChunkSize];
+        private int _used;
+        private long _total;
+
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => _total;
+        public override long Position { get => _total; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            while (buffer.Length > 0)
+            {
+                int n = Math.Min(buffer.Length, ChunkSize - _used);
+                buffer[..n].CopyTo(_current.AsSpan(_used));
+                _used += n;
+                _total += n;
+                buffer = buffer[n..];
+                if (_used == ChunkSize)
+                {
+                    _chunks.Add(_current);
+                    _current = new byte[ChunkSize];
+                    _used = 0;
+                }
+            }
+        }
+
+        public ChunkedData ToChunkedData()
+        {
+            var chunks = new List<byte[]>(_chunks);
+            if (_used > 0) chunks.Add(_current.AsSpan(0, _used).ToArray());
+            return new ChunkedData(chunks, _total);
+        }
+    }
 }

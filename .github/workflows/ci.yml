@@ -43,7 +43,8 @@ jobs:
           test "$(mtype -i samples/floppy.img ::/HELLO.TXT)" = "Hello from RetroImage"
           test "$(mtype -i samples/floppy.img '::/Long Directory Name/Sub/A long file name.txt')" = "long name content"
           echo "== isovfy (ISO structure) =="; isovfy samples/sample.iso | tee isovfy.txt
-          ! grep -iE "error|bad|mismatch" isovfy.txt
+          grep -q "No errors found" isovfy.txt
+          if grep -iE "error|bad|mismatch" isovfy.txt | grep -viq "no errors found"; then echo "isovfy reported problems"; exit 1; fi
           echo "== isoinfo =="; isoinfo -d -i samples/sample.iso
           isoinfo -l -i samples/sample.iso | head -40
           isoinfo -J -l -i samples/sample.iso | grep -q "Setup Program.exe"

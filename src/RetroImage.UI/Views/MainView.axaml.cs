@@ -23,7 +23,17 @@ public partial class MainView : UserControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        if (ViewModel is { } vm) vm.Storage = TopLevel.GetTopLevel(this)?.StorageProvider;
+        var top = TopLevel.GetTopLevel(this);
+        if (ViewModel is { } vm) vm.Storage = top?.StorageProvider;
+
+        // Shortcuts live on the top level so they work even when nothing has focus
+        // (for example right after an in-window dialog closes).
+        if (top is not null && KeyBindings.Count > 0)
+        {
+            var bindings = KeyBindings.ToList();
+            KeyBindings.Clear();
+            top.KeyBindings.AddRange(bindings);
+        }
     }
 
     protected override void OnDataContextChanged(EventArgs e)

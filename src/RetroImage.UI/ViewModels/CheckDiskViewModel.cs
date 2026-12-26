@@ -2,7 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using RetroImage.Core.Diagnostics;
-using RetroImage.Core.FileSystems.Fat12;
+using RetroImage.UI.Models;
 
 namespace RetroImage.UI.ViewModels;
 
@@ -64,18 +64,20 @@ public sealed partial class CheckDiskViewModel(MainViewModel main) : ViewModelBa
     {
         var doc = main.Document;
         if (doc is null) return;
-        var report = Fat12Checker.Check(doc.Image);
+        var report = doc.Check();
 
         Findings.Clear();
         foreach (var f in report.Findings.OrderByDescending(f => f.Severity))
             Findings.Add(new FindingViewModel(f, ApplyRepairCommand));
         HasRun = true;
+        OnPropertyChanged(nameof(CanRepair));
 
         Summary = !report.FileSystemMounted
-            ? $"The file system could not be mounted. {report.Errors} error(s) — repair the boot sector to continue."
+            ? $"The file system could not be read. {report.Errors} error(s)" + (doc is FloppyDocument ? " — repair the boot sector to continue." : ".")
             : report.IsClean
                 ? "No problems found."
-                : $"{report.Errors} error(s), {report.Warnings} warning(s) found.";
+                : $"{report.Errors} error(s), {report.Warnings} warning(s) found." +
+                  (doc is IsoDocument ? " CD images are repaired by saving them, which rebuilds the whole image." : "");
         main.Status = "Check disk: " + Summary;
     }
 
@@ -86,17 +88,19 @@ public sealed partial class CheckDiskViewModel(MainViewModel main) : ViewModelBa
         if (!await main.ConfirmAsync("Apply repair", $"{action.Label}?\n\n{action.Description}".TrimEnd(), "Apply", "Cancel"))
             return;
         action.Apply();
-        main.Document.Image.IsDirty = true;
+        main.Document.IsDirty = true;
         // Repairs can rewrite the BPB or resize the image, so remount before refreshing.
-        main.NotifyDocumentChanged(remount: true);
+        main.NotifyDocumentChanged(refresh: true);
         RunCheck();
         main.Status = $"Applied: {action.Label}. " + Summary;
     });
 
+    public bool CanRepair => main.Document is FloppyDocument;
+
     [RelayCommand]
     private Task RepairAll() => main.RunSafeAsync("Repair all", async () =>
     {
-        if (main.Document is null) return;
+        if (main.Document is not FloppyDocument doc) return;
         if (!await main.ConfirmAsync("Repair all",
                 "Apply the first suggested repair for every problem, re-checking after each one? Lost clusters are freed rather than recovered.",
                 "Repair all", "Cancel"))
@@ -105,18 +109,18 @@ public sealed partial class CheckDiskViewModel(MainViewModel main) : ViewModelBa
         int applied = 0;
         for (int round = 0; round < 50; round++)
         {
-            var report = Fat12Checker.Check(main.Document.Image);
+            var report = doc.Check();
             var next = report.Findings
                 .Where(f => f.Severity != Severity.Info && f.Repairs.Count > 0)
                 .OrderByDescending(f => f.Severity)
                 .FirstOrDefault();
             if (next is null) break;
             next.Repairs[0].Apply();
-            main.Document.Remount();
+            doc.Refresh();
             applied++;
         }
-        main.Document.Image.IsDirty |= applied > 0;
-        main.NotifyDocumentChanged(remount: true);
+        doc.IsDirty |= applied > 0;
+        main.NotifyDocumentChanged(refresh: true);
         RunCheck();
         main.Status = $"Applied {applied} repair(s). " + Summary;
     });

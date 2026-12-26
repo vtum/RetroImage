@@ -52,6 +52,8 @@ public class IsoTests
         // Joliet entries know their ISO 9660 (DOS) names.
         Assert.Equal("SETUPPRO.EXE;1", vol.Find("/Setup Program.exe")!.IsoName);
         Assert.Equal("LEVELS", vol.Find("/DATA/levels")!.IsoName);
+        Assert.Equal("DATA", vol.Find("/DATA")!.IsoName); // contains only a subdirectory
+        Assert.Equal("EMPTYDIR", vol.Find("/EMPTYDIR")!.IsoName); // empty: matched by name
     }
 
     [Fact]

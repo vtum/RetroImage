@@ -2,37 +2,26 @@ using System.Collections.ObjectModel;
 using Avalonia.Platform.Storage;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using RetroImage.Core.FileSystems.Fat12;
 using RetroImage.Core.Images;
 using RetroImage.Core.Operations;
+using RetroImage.UI.Models;
 using RetroImage.UI.Services;
 using RetroImage.UI.ViewModels.Dialogs;
 
 namespace RetroImage.UI.ViewModels;
 
-public sealed class FileItemViewModel(FatEntry entry)
+public sealed class FileItemViewModel(VolumeItem item)
 {
-    public FatEntry Entry { get; } = entry;
-    public string Name => Entry.Name;
-    public string ShortName => Entry.ShortName;
-    public bool IsDirectory => Entry.IsDirectory;
-    public long SortSize => IsDirectory ? -1 : Entry.Size;
-    public string SizeText => IsDirectory ? "<DIR>" : Entry.Size.ToString("N0");
-    public DateTime SortModified => Entry.Modified ?? DateTime.MinValue;
-    public string ModifiedText => Entry.Modified?.ToString("yyyy-MM-dd HH:mm") ?? "(invalid)";
-
-    public string AttributesText
-    {
-        get
-        {
-            var a = Entry.Attributes;
-            return string.Concat(
-                a.HasFlag(FatAttributes.ReadOnly) ? "R" : "-",
-                a.HasFlag(FatAttributes.Hidden) ? "H" : "-",
-                a.HasFlag(FatAttributes.System) ? "S" : "-",
-                a.HasFlag(FatAttributes.Archive) ? "A" : "-");
-        }
-    }
+    public VolumeItem Item { get; } = item;
+    public string Name => Item.Name;
+    public string AltName => Item.AltName;
+    public string Path => Item.Path;
+    public bool IsDirectory => Item.IsDirectory;
+    public long SortSize => IsDirectory ? -1 : Item.Size;
+    public string SizeText => IsDirectory ? "<DIR>" : Item.Size.ToString("N0");
+    public DateTime SortModified => Item.Modified ?? DateTime.MinValue;
+    public string ModifiedText => Item.Modified?.ToString("yyyy-MM-dd HH:mm") ?? "(invalid)";
+    public string AttributesText => Item.AttributesText;
 }
 
 public sealed partial class FolderNodeViewModel(string name, string path) : ObservableObject
@@ -45,7 +34,7 @@ public sealed partial class FolderNodeViewModel(string name, string path) : Obse
     private bool _isExpanded = true;
 }
 
-/// <summary>Explorer-style view of the disk: folder tree, file list and file operations.</summary>
+/// <summary>Explorer-style view of the image: folder tree, file list and file operations.</summary>
 public sealed partial class FileBrowserViewModel(MainViewModel main) : ViewModelBase
 {
     private bool _syncingTree;
@@ -66,7 +55,10 @@ public sealed partial class FileBrowserViewModel(MainViewModel main) : ViewModel
     [ObservableProperty]
     private string _itemsSummary = "";
 
-    private Fat12FileSystem? Fs => main.Document?.FileSystem;
+    [ObservableProperty]
+    private string _altNameHeader = "8.3 name";
+
+    private VolumeDocument? Doc => main.Document is { IsMounted: true } d ? d : null;
 
     partial void OnSelectedFolderChanged(FolderNodeViewModel? value)
     {
@@ -84,37 +76,37 @@ public sealed partial class FileBrowserViewModel(MainViewModel main) : ViewModel
         Items.Clear();
         Folders.Clear();
         SelectedItems.Clear();
-        var fs = Fs;
-        if (fs is null)
+        var doc = Doc;
+        if (doc is null)
         {
             ItemsSummary = "";
             return;
         }
+        AltNameHeader = doc.AltNameHeader;
 
-        string label = fs.VolumeLabel;
-        var root = new FolderNodeViewModel(label.Length > 0 ? $"A:\\ [{label}]" : "A:\\", "/");
+        var root = new FolderNodeViewModel(doc.RootLabel, "/");
         try
         {
-            BuildTree(fs, root, depth: 0);
+            BuildTree(doc, root, depth: 0);
         }
-        catch (Exception ex) when (ex is IOException or ArgumentOutOfRangeException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentOutOfRangeException)
         {
             // Damaged directories: show what could be read.
         }
         Folders.Add(root);
 
-        if (!fs.Exists(CurrentPath)) CurrentPath = "/";
+        if (!doc.Exists(CurrentPath)) CurrentPath = "/";
         try
         {
-            foreach (var e in fs.List(CurrentPath).OrderByDescending(e => e.IsDirectory).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase))
+            foreach (var e in doc.List(CurrentPath).OrderByDescending(e => e.IsDirectory).ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase))
                 Items.Add(new FileItemViewModel(e));
         }
-        catch (Exception ex) when (ex is IOException or ArgumentOutOfRangeException)
+        catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentOutOfRangeException)
         {
             main.Status = $"Could not read {CurrentPath}: {ex.Message}";
         }
 
-        long bytes = Items.Where(i => !i.IsDirectory).Sum(i => i.Entry.Size);
+        long bytes = Items.Where(i => !i.IsDirectory).Sum(i => i.Item.Size);
         int dirs = Items.Count(i => i.IsDirectory);
         ItemsSummary = $"{Items.Count - dirs} file(s), {dirs} folder(s), {bytes:N0} bytes";
 
@@ -123,14 +115,14 @@ public sealed partial class FileBrowserViewModel(MainViewModel main) : ViewModel
         _syncingTree = false;
     }
 
-    private static void BuildTree(Fat12FileSystem fs, FolderNodeViewModel node, int depth)
+    private static void BuildTree(VolumeDocument doc, FolderNodeViewModel node, int depth)
     {
         if (depth > 32) return; // guards against directory loops in damaged images
-        foreach (var dir in fs.List(node.Path).Where(e => e.IsDirectory).OrderBy(e => e.Name, StringComparer.OrdinalIgnoreCase))
+        foreach (var dir in doc.List(node.Path).Where(e => e.IsDirectory).OrderBy(e => e.Name, StringComparer.OrdinalIgnoreCase))
         {
-            var child = new FolderNodeViewModel(dir.Name, dir.Path);
+            var child = new FolderNodeViewModel(dir.Name, dir.Path) { IsExpanded = depth < 1 };
             node.Children.Add(child);
-            BuildTree(fs, child, depth + 1);
+            BuildTree(doc, child, depth + 1);
         }
     }
 
@@ -144,7 +136,7 @@ public sealed partial class FileBrowserViewModel(MainViewModel main) : ViewModel
 
     public void Navigate(string path)
     {
-        CurrentPath = Fat12FileSystem.NormalizePath(path);
+        CurrentPath = "/" + string.Join('/', path.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries));
         Refresh();
     }
 
@@ -160,7 +152,7 @@ public sealed partial class FileBrowserViewModel(MainViewModel main) : ViewModel
     /// <summary>Double-click: enter directories, extract files.</summary>
     public async Task OpenItemAsync(FileItemViewModel item)
     {
-        if (item.IsDirectory) Navigate(item.Entry.Path);
+        if (item.IsDirectory) Navigate(item.Path);
         else
         {
             SelectedItems.Clear();
@@ -174,34 +166,34 @@ public sealed partial class FileBrowserViewModel(MainViewModel main) : ViewModel
     [RelayCommand]
     private Task AddFiles() => main.RunSafeAsync("Add files", async () =>
     {
-        if (main.Storage is null || Fs is null) return;
-        var files = await main.Storage.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Add files to disk", AllowMultiple = true });
+        if (main.Storage is null || Doc is null) return;
+        var files = await main.Storage.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Add files", AllowMultiple = true });
         if (files.Count > 0) await ImportAsync(files);
     });
 
     [RelayCommand]
     private Task AddFolder() => main.RunSafeAsync("Add folder", async () =>
     {
-        if (main.Storage is null || Fs is null) return;
-        var folders = await main.Storage.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Add folder to disk" });
+        if (main.Storage is null || Doc is null) return;
+        var folders = await main.Storage.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Add folder" });
         if (folders.Count > 0) await ImportAsync(folders);
     });
 
     /// <summary>Copies files/folders (from pickers or drag and drop) into the current directory.</summary>
     public async Task ImportAsync(IEnumerable<IStorageItem> storageItems)
     {
-        var fs = Fs;
-        if (fs is null) return;
+        var doc = Doc;
+        if (doc is null) return;
         var items = await StorageHelpers.CollectAsync(storageItems);
-        await ImportItemsAsync(fs, items);
+        await ImportItemsAsync(doc, items);
     }
 
-    private async Task ImportItemsAsync(Fat12FileSystem fs, List<SourceItem> items)
+    private async Task ImportItemsAsync(VolumeDocument doc, List<SourceItem> items)
     {
         string basePath = CurrentPath.TrimEnd('/');
-        var conflicts = items.Where(i => !i.IsDirectory && fs.Find(basePath + "/" + i.RelativePath) is { IsDirectory: false }).ToList();
+        var conflicts = items.Where(i => !i.IsDirectory && doc.Find(basePath + "/" + i.RelativePath) is { IsDirectory: false }).ToList();
         if (conflicts.Count > 0 &&
-            !await main.ConfirmAsync("Replace files?", $"{conflicts.Count} file(s) already exist on the disk (e.g. {conflicts[0].RelativePath}). Replace them?", "Replace", "Cancel"))
+            !await main.ConfirmAsync("Replace files?", $"{conflicts.Count} file(s) already exist (e.g. {conflicts[0].RelativePath}). Replace them?", "Replace", "Cancel"))
             return;
 
         var failures = new List<string>();
@@ -212,14 +204,14 @@ public sealed partial class FileBrowserViewModel(MainViewModel main) : ViewModel
             try
             {
                 int slash = path.LastIndexOf('/');
-                if (slash > 0) fs.CreateDirectories(path[..slash]);
+                if (slash > 0) doc.CreateDirectories(path[..slash]);
                 if (item.IsDirectory)
                 {
-                    if (!fs.Exists(path)) fs.CreateDirectory(path, item.Modified);
+                    if (!doc.Exists(path)) doc.CreateDirectory(path, item.Modified);
                 }
                 else
                 {
-                    fs.WriteFile(path, item.Content, item.Modified);
+                    doc.WriteFile(path, item.Content!, item.Modified);
                     added++;
                 }
             }
@@ -235,48 +227,47 @@ public sealed partial class FileBrowserViewModel(MainViewModel main) : ViewModel
                 string.Join("\n", failures.Take(30)) + (failures.Count > 30 ? "\n…" : ""), isError: true);
     }
 
-    /// <summary>Handles a drop: disk images open as documents (when nothing is open), everything else is imported.</summary>
+    /// <summary>Handles a drop: images open as documents (when nothing is open), everything else is imported.</summary>
     public async Task HandleDropAsync(IReadOnlyList<IStorageItem> dropped)
     {
         await main.RunSafeAsync("Drop", async () =>
         {
+            var files = dropped.OfType<IStorageFile>().ToList();
+            bool allImages = files.Count == dropped.Count && files.Count > 0 && files.All(f => IsImageFile(f.Name)) &&
+                             (files.Count == 1 || files.Any(f => Ext(f.Name) == "cue"));
             if (main.Document is null)
             {
-                if (dropped is [IStorageFile single] && IsImageFile(single.Name))
-                {
-                    await main.OpenImageAsync(single.Name, await StorageHelpers.ReadAllBytesAsync(single), single);
-                }
-                else
-                {
-                    await main.BuildFromItemsAsync(await StorageHelpers.CollectAsync(dropped), "dropped");
-                }
+                if (allImages) await main.OpenFilesAsync(files);
+                else await main.BuildFloppyFromItemsAsync(await StorageHelpers.CollectAsync(dropped), "dropped");
                 return;
             }
-            if (Fs is null)
+            if (Doc is null)
             {
-                await main.ShowMessageAsync("Drop", "The file system of this image is not mounted. Repair it in Check disk first.");
+                await main.ShowMessageAsync("Drop", "The file system of this image is not readable. See Check disk.");
                 return;
             }
             await ImportAsync(dropped);
         });
     }
 
+    private static string Ext(string name) => System.IO.Path.GetExtension(name).TrimStart('.').ToLowerInvariant();
+
     private static bool IsImageFile(string name) =>
-        ImageLoader.SupportedExtensions.Contains(Path.GetExtension(name).TrimStart('.').ToLowerInvariant());
+        ImageLoader.SupportedExtensions.Contains(Ext(name)) || StorageHelpers.CdExtensions.Contains(Ext(name));
 
     // ------------------------------------------------------------------ extracting
 
     [RelayCommand]
     private Task Extract() => main.RunSafeAsync("Extract", async () =>
     {
-        var fs = Fs;
-        if (fs is null || main.Storage is null) return;
+        var doc = Doc;
+        if (doc is null || main.Storage is null) return;
         var selection = SelectedItems.Count > 0 ? SelectedItems.ToList() : Items.ToList();
         if (selection.Count == 0) return;
 
         if (selection is [{ IsDirectory: false } single])
         {
-            var data = fs.ReadFile(single.Entry.Path);
+            var data = doc.ReadFile(single.Path);
             if (main.Storage.CanSave)
             {
                 var file = await main.Storage.SaveFilePickerAsync(new FilePickerSaveOptions
@@ -301,7 +292,7 @@ public sealed partial class FileBrowserViewModel(MainViewModel main) : ViewModel
             var folders = await main.Storage.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Extract to folder" });
             if (folders.Count == 0) return;
             int count = 0;
-            foreach (var item in selection) count += await ExtractToAsync(fs, item.Entry, folders[0]);
+            foreach (var item in selection) count += await ExtractToAsync(doc, item.Item, folders[0]);
             main.Status = $"Extracted {count} file(s) to {folders[0].Name}.";
         }
         else
@@ -310,24 +301,24 @@ public sealed partial class FileBrowserViewModel(MainViewModel main) : ViewModel
             int count = 0;
             foreach (var item in selection.Where(i => !i.IsDirectory))
             {
-                await Platform.Services.DownloadAsync(item.Name, fs.ReadFile(item.Entry.Path));
+                await Platform.Services.DownloadAsync(item.Name, doc.ReadFile(item.Path));
                 count++;
             }
             main.Status = $"Downloaded {count} file(s). Folders need a browser with folder access (Chrome, Edge).";
         }
     });
 
-    private static async Task<int> ExtractToAsync(Fat12FileSystem fs, FatEntry entry, IStorageFolder target)
+    private static async Task<int> ExtractToAsync(VolumeDocument doc, VolumeItem entry, IStorageFolder target)
     {
         if (!entry.IsDirectory)
         {
             var file = await target.CreateFileAsync(entry.Name) ?? throw new IOException($"Cannot create {entry.Name}.");
-            await StorageHelpers.WriteAllBytesAsync(file, fs.ReadFile(entry.Path));
+            await StorageHelpers.WriteAllBytesAsync(file, doc.ReadFile(entry.Path));
             return 1;
         }
         var folder = await target.CreateFolderAsync(entry.Name) ?? throw new IOException($"Cannot create folder {entry.Name}.");
         int count = 0;
-        foreach (var child in fs.List(entry.Path)) count += await ExtractToAsync(fs, child, folder);
+        foreach (var child in doc.List(entry.Path)) count += await ExtractToAsync(doc, child, folder);
         return count;
     }
 
@@ -336,37 +327,37 @@ public sealed partial class FileBrowserViewModel(MainViewModel main) : ViewModel
     [RelayCommand]
     private Task NewFolder() => main.RunSafeAsync("New folder", async () =>
     {
-        var fs = Fs;
-        if (fs is null) return;
-        var dlg = new InputDialogViewModel("New folder", "Folder name:", "NEWDIR", ValidateName);
+        var doc = Doc;
+        if (doc is null) return;
+        var dlg = new InputDialogViewModel("New folder", "Folder name:", doc is IsoDocument ? "New folder" : "NEWDIR", doc.ValidateName);
         if (!await main.ShowDialogAsync(dlg)) return;
-        fs.CreateDirectory(CurrentPath.TrimEnd('/') + "/" + dlg.Text.Trim());
+        doc.CreateDirectory(CurrentPath.TrimEnd('/') + "/" + dlg.Text.Trim(), null);
         main.NotifyDocumentChanged();
     });
 
     [RelayCommand]
     private Task Rename() => main.RunSafeAsync("Rename", async () =>
     {
-        var fs = Fs;
-        if (fs is null || SelectedItems.Count != 1) return;
+        var doc = Doc;
+        if (doc is null || SelectedItems.Count != 1) return;
         var item = SelectedItems[0];
-        var dlg = new InputDialogViewModel("Rename", $"New name for {item.Name}:", item.Name, ValidateName);
+        var dlg = new InputDialogViewModel("Rename", $"New name for {item.Name}:", item.Name, doc.ValidateName);
         if (!await main.ShowDialogAsync(dlg)) return;
-        fs.Rename(item.Entry.Path, dlg.Text.Trim());
+        doc.Rename(item.Path, dlg.Text.Trim());
         main.NotifyDocumentChanged();
     });
 
     [RelayCommand]
     private Task Delete() => main.RunSafeAsync("Delete", async () =>
     {
-        var fs = Fs;
-        if (fs is null || SelectedItems.Count == 0) return;
+        var doc = Doc;
+        if (doc is null || SelectedItems.Count == 0) return;
         var selection = SelectedItems.ToList();
         string what = selection.Count == 1 ? selection[0].Name : $"{selection.Count} items";
         bool hasDirs = selection.Any(s => s.IsDirectory);
         if (!await main.ConfirmAsync("Delete", $"Delete {what}{(hasDirs ? " (folders with all their contents)" : "")}?", "Delete", "Cancel"))
             return;
-        foreach (var item in selection) fs.Delete(item.Entry.Path, recursive: true);
+        foreach (var item in selection) doc.Delete(item.Path);
         main.NotifyDocumentChanged();
         main.Status = $"Deleted {what}.";
     });
@@ -374,36 +365,48 @@ public sealed partial class FileBrowserViewModel(MainViewModel main) : ViewModel
     [RelayCommand]
     private Task Properties() => main.RunSafeAsync("Properties", async () =>
     {
-        var fs = Fs;
-        if (fs is null || SelectedItems.Count != 1) return;
-        var entry = SelectedItems[0].Entry;
-        var dlg = new PropertiesDialogViewModel(entry, fs.Fat.GetChain(entry.FirstCluster));
-        if (!await main.ShowDialogAsync(dlg)) return;
-        fs.SetAttributes(entry.Path, dlg.Attributes);
-        fs.SetModified(entry.Path, dlg.Modified);
-        main.NotifyDocumentChanged();
+        if (SelectedItems.Count != 1) return;
+        var item = SelectedItems[0];
+        switch (Doc)
+        {
+            case FloppyDocument floppy when floppy.FindEntry(item.Path) is { } entry:
+            {
+                var dlg = new PropertiesDialogViewModel(entry, floppy.FileSystem!.Fat.GetChain(entry.FirstCluster));
+                if (!await main.ShowDialogAsync(dlg)) return;
+                floppy.FileSystem.SetAttributes(entry.Path, dlg.Attributes);
+                floppy.FileSystem.SetModified(entry.Path, dlg.Modified);
+                main.NotifyDocumentChanged();
+                break;
+            }
+            case IsoDocument iso:
+            {
+                bool hidden = item.AttributesText.Contains('H');
+                string iso9660 = item.AltName.Length > 0 ? item.AltName : "(assigned when saved)";
+                var dlg = new ConfirmDialogViewModel($"Properties — {item.Name}",
+                    $"{(item.IsDirectory ? "Directory" : $"File, {item.Item.Size:N0} bytes")}\nISO 9660 name: {iso9660}\nDate: {item.ModifiedText}\n\n" +
+                    $"The entry is {(hidden ? "hidden" : "visible")} in directory listings.",
+                    hidden ? "Make visible" : "Hide", "Close");
+                if (!await main.ShowDialogAsync(dlg)) return;
+                iso.SetHidden(item.Path, !hidden);
+                main.NotifyDocumentChanged();
+                break;
+            }
+        }
     });
 
     [RelayCommand]
     private void ShowInSectors()
     {
-        if (SelectedItems.Count != 1 || Fs is null) return;
-        var entry = SelectedItems[0].Entry;
-        if (entry.FirstCluster == 0)
+        if (SelectedItems.Count != 1 || Doc is not { } doc) return;
+        var item = SelectedItems[0];
+        if (doc.DataLba(item.Path) is not long lba)
         {
-            main.Status = $"{entry.Name} has no data clusters.";
+            main.Status = doc is IsoDocument
+                ? $"{item.Name} has no data on the disc yet (new or empty file); save the image first."
+                : $"{item.Name} has no data clusters.";
             return;
         }
-        main.Sectors.GoToCluster(entry.FirstCluster);
+        main.Sectors.GoTo(lba);
         main.SelectedTab = (int)MainTab.Sectors;
-    }
-
-    private string? ValidateName(string name)
-    {
-        name = name.Trim();
-        if (!ShortNameGenerator.IsValidLongName(name)) return "Names cannot be empty or contain \\ / : * ? \" < > |";
-        if (Fs is { UseLongNames: false } && !ShortNameGenerator.IsValidShortName(name.ToUpperInvariant()))
-            return "Long names are off for this disk; use an 8.3 name.";
-        return null;
     }
 }
