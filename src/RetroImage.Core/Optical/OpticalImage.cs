@@ -17,8 +17,45 @@ public sealed class OpticalImage
         SourceFormat = sourceFormat;
         DataTrack = tracks.FirstOrDefault(t => t.IsData)
             ?? throw new InvalidDataException("The image has no data track (audio CD?). Only data tracks can be browsed.");
-        Data = new TrackSectorSource(DataTrack);
+        Data = new DiscSectorSource(this);
     }
+
+    /// <summary>Absolute disc LBA where a track's index 1 begins (pregaps that are not stored still count).</summary>
+    public long AbsoluteStart(CdTrack track)
+    {
+        long lba = 0;
+        for (int i = 0; i < CdTracks.Count; i++)
+        {
+            if (i > 0) lba += CdTracks[i].Pregap;
+            if (CdTracks[i] == track) return lba;
+            lba += CdTracks[i].Frames;
+        }
+        throw new ArgumentException("The track is not part of this image.");
+    }
+
+    /// <summary>
+    /// The track holding a sector, addressed the way the ISO 9660 file system addresses it
+    /// (relative to the data track's start), or null for gaps and the area after the disc.
+    /// </summary>
+    public CdTrack? TrackAtDataLba(long lba, out long frameInTrack)
+    {
+        long absolute = AbsoluteStart(DataTrack) + lba;
+        foreach (var t in CdTracks)
+        {
+            long start = AbsoluteStart(t);
+            if (absolute >= start && absolute < start + t.Frames)
+            {
+                frameInTrack = absolute - start;
+                return t;
+            }
+        }
+        frameInTrack = 0;
+        return null;
+    }
+
+    /// <summary>Number of sectors from the data track's start to the end of the last track.</summary>
+    public long DiscSectorsFromDataTrack =>
+        CdTracks.Max(t => AbsoluteStart(t) + t.Frames) - AbsoluteStart(DataTrack);
 
     public IReadOnlyList<CdTrack> CdTracks { get; }
     public CdTrack DataTrack { get; }

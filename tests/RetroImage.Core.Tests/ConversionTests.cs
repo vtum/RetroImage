@@ -109,6 +109,35 @@ public class ConversionTests
     }
 
     [Fact]
+    public void Later_data_tracks_are_readable_at_their_disc_position()
+    {
+        // Like protected game discs: data, audio, then a small second data track after
+        // 2-second gaps that are not stored in the .mdf.
+        var iso = SampleIso();
+        var (_, dataBin) = ToBinCue(OpticalImage.FromIso(ChunkedData.FromBytes(iso)));
+        var audio = Audio(100);
+        var extraUser = new byte[10 * 2048];
+        new Random(11).NextBytes(extraUser);
+        var extra = new byte[10 * 2352];
+        long dataFrames = dataBin.Length / 2352;
+        long extraLba = dataFrames + 150 + 100 + 150;
+        for (int i = 0; i < 10; i++) CdSector.BuildMode1(extra.AsSpan(i * 2352, 2352), extraLba + i, extraUser.AsSpan(i * 2048, 2048));
+        var mdf = dataBin.Concat(audio).Concat(extra).ToArray();
+        var mds = BuildMds([(1, (byte)0xAA, 2352, 0L, dataFrames, 0L), (2, (byte)0xA9, 2352, dataBin.Length, 100L, 150L),
+                            (3, (byte)0xAA, 2352, dataBin.Length + audio.Length, 10L, 150L)]);
+        var image = MdsReader.Read(mds, ChunkedData.FromBytes(mdf));
+
+        Assert.Equal(extraLba, image.AbsoluteStart(image.CdTracks[2]));
+        Assert.Equal(extraUser.AsSpan(3 * 2048, 2048).ToArray(), image.Data.ReadSector(extraLba + 3));
+        Assert.All(image.Data.ReadSector(dataFrames + 10), b => Assert.Equal(0, b)); // inside the gap
+
+        // The BIN/CUE keeps the gaps as PREGAP, so the track lands at the same disc position.
+        var (cue, bin) = ToBinCue(image);
+        Assert.Equal(mdf, bin);
+        Assert.Equal(2, cue.Split("PREGAP 00:02:00").Length - 1);
+    }
+
+    [Fact]
     public void Mds_with_cooked_2048_sectors_converts_to_raw()
     {
         var iso = SampleIso();

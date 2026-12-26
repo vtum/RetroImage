@@ -104,6 +104,7 @@ public sealed class IsoChecker
         var visited = new HashSet<long>();
         var fileExtents = new List<(long Start, long End, string Path)>();
         var badNames = new List<string>();
+        var otherTrackFiles = new List<string>();
         var deepDirs = new List<string>();
         var queue = new Queue<(IsoDirectoryRecord Record, string Path, int Depth)>();
         queue.Enqueue((root, "/", 1));
@@ -161,7 +162,9 @@ public sealed class IsoChecker
                     bytes += rec.DataLength;
                     if (rec.DataLength > 0)
                     {
-                        if (!InVolume(rec.Extent, rec.DataLength))
+                        if (OtherTrackNote(rec.Extent, rec.DataLength) is { } note)
+                            otherTrackFiles.Add($"{childPath} ({note})");
+                        else if (!InVolume(rec.Extent, rec.DataLength))
                             _report.Add(Severity.Error, "EXTENT_RANGE",
                                 $"File data (sector {rec.Extent}, {rec.DataLength:N0} bytes) extends past the end of the volume.", childPath);
                         else
@@ -180,6 +183,12 @@ public sealed class IsoChecker
                 }
             }
         }
+
+        if (otherTrackFiles.Count > 0 && !joliet)
+            _report.Add(Severity.Warning, "FILES_IN_OTHER_TRACKS",
+                $"{otherTrackFiles.Count} file(s) point outside the file system's own track, into other tracks of the disc: " +
+                string.Join(", ", otherTrackFiles.Take(6)) + (otherTrackFiles.Count > 6 ? ", …" : "") +
+                ". This is typical of copy protection and \"CD not found\" checks. Keep all tracks: use BIN/CUE or the original format — an ISO cannot hold this layout and the game will not recognise it.");
 
         if (badNames.Count > 0)
             _report.Add(Severity.Warning, "ISO_NAME_NOT_DOS",
@@ -203,6 +212,24 @@ public sealed class IsoChecker
             }
         }
         return dirExtents;
+    }
+
+    /// <summary>When a file reaches beyond the data track into other tracks of the image, names them.</summary>
+    private string? OtherTrackNote(long extent, long length)
+    {
+        long end = extent + (length + 2047) / 2048;
+        if (_image.CdTracks.Count < 2 || end <= _image.DataTrack.Frames) return null;
+        long dataStart = _image.AbsoluteStart(_image.DataTrack);
+        var hit = _image.CdTracks
+            .Where(t => t != _image.DataTrack)
+            .Where(t =>
+            {
+                long s = _image.AbsoluteStart(t) - dataStart;
+                return extent < s + t.Frames && end > s;
+            })
+            .Select(t => $"{(t.IsData ? "data" : "audio")} track {t.Number}")
+            .ToList();
+        return hit.Count == 0 ? null : "reaches " + string.Join(", ", hit);
     }
 
     private bool InVolume(long extent, long length) =>

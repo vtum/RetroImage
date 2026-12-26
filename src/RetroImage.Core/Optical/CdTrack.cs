@@ -157,7 +157,29 @@ public sealed class ChdCdTrack : CdTrack
         Frame(frame).Slice(ChdSectorSource.DataOffset(_type), 2048).CopyTo(destination);
 }
 
-/// <summary>Exposes a data track as 2048-byte sectors for the ISO 9660 reader.</summary>
+/// <summary>
+/// The disc as 2048-byte sectors for the ISO 9660 reader, numbered from the first data
+/// track. Sectors in later data tracks are reachable at their real disc positions (some
+/// copy protections place files there); gaps and audio sectors read as zeros.
+/// </summary>
+public sealed class DiscSectorSource(OpticalImage image) : ISectorSource
+{
+    public int SectorSize => 2048;
+    public long SectorCount => image.DiscSectorsFromDataTrack;
+
+    public void ReadSector(long lba, Span<byte> destination)
+    {
+        if (lba >= 0 && lba < image.DataTrack.Frames)
+        {
+            image.DataTrack.ReadUser(lba, destination);
+            return;
+        }
+        if (image.TrackAtDataLba(lba, out long frame) is { IsData: true } track) track.ReadUser(frame, destination);
+        else destination[..2048].Clear();
+    }
+}
+
+/// <summary>Exposes a single data track as 2048-byte sectors.</summary>
 public sealed class TrackSectorSource(CdTrack track) : ISectorSource
 {
     public CdTrack Track { get; } = track;

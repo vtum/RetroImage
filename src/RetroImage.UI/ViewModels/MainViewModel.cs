@@ -192,10 +192,22 @@ public partial class MainViewModel : ViewModelBase
             throw new NotSupportedException("DiscJuggler (.cdi) images are not supported. Convert them to BIN/CUE with another tool first.");
 
         // An .mdf usually comes with an .mds track list; a CloneCD .img with a .ccd.
-        if (ext == "mdf" && await FindCompanionAsync(file, files, Path.ChangeExtension(file.Name, ".mds"), ask: false) is { } mds)
+        if (ext == "mdf")
         {
-            await OpenMdsAsync(mds, [file]);
-            return;
+            var mds = await FindCompanionAsync(file, files, Path.ChangeExtension(file.Name, ".mds"), ask: false);
+            if (mds is null && Storage is not null && await ConfirmAsync("Track list needed",
+                    $"{file.Name} is an Alcohol 120% image. Its track list is in a separate .mds file; without it, audio tracks and " +
+                    "extra data tracks are mixed into one track, and converted images of games that check their CD will not work.\n\n" +
+                    "Pick the .mds file now? (In the browser, you can also select the .mdf and .mds together.)", "Pick .mds…", "Open without it"))
+            {
+                var picked = await Storage.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Pick the .mds file" });
+                mds = picked.FirstOrDefault();
+            }
+            if (mds is not null)
+            {
+                await OpenMdsAsync(mds, [file]);
+                return;
+            }
         }
         if (ext == "img" && await FindCompanionAsync(file, files, Path.ChangeExtension(file.Name, ".ccd"), ask: false) is { } ccd)
         {
@@ -205,6 +217,31 @@ public partial class MainViewModel : ViewModelBase
 
         var data = await LoadAsync(file);
         OpenData(file.Name, data, file);
+
+        if (Document is IsoDocument { Source: { } src } && src.SourceFormat is not ("ISO" or "CHD" or "NRG") &&
+            src.CdTracks.Count == 1 && FirstNonDataFrame(src) is long audioAt)
+        {
+            await ShowMessageAsync("Several tracks in one file",
+                $"{file.Name} has no track list, but it contains non-data (probably CD audio) sectors from sector {audioAt:N0} on. " +
+                "It is being read as a single data track, so the tracks are mixed together.\n\n" +
+                "Open the matching .cue (or .mds / .ccd) instead — or select it together with this file — to keep the tracks apart. " +
+                "Otherwise converted images of games with CD audio or a CD check will not work.", isError: true);
+        }
+    }
+
+    /// <summary>Index of the first frame without a sync pattern in a raw single-track image, if any (sampled).</summary>
+    private static long? FirstNonDataFrame(OpticalImage image)
+    {
+        var track = image.DataTrack;
+        var frame = new byte[2352];
+        long step = Math.Max(1, track.Frames / 4000);
+        for (long i = 0; i < track.Frames; i += step)
+        {
+            track.ReadRaw(i, i, frame);
+            if (!frame.AsSpan(0, 12).SequenceEqual(RawTrackSectorSource.SyncPattern) && frame.AsSpan(12).IndexOfAnyExcept((byte)0) >= 0)
+                return i;
+        }
+        return null;
     }
 
     private readonly List<string> _openedPaths = [];
@@ -509,6 +546,16 @@ public partial class MainViewModel : ViewModelBase
             var dlg = new SaveFormatDialogViewModel(doc.SaveFormats, source);
             if (!await ShowDialogAsync(dlg)) return;
             format = dlg.Selected;
+            if (format.Id == "iso" && doc is IsoDocument { Source: { CdTracks.Count: > 1 } multi})
+            {
+                int audio = multi.CdTracks.Count(t => !t.IsData);
+                int data = multi.CdTracks.Count - audio;
+                if (!await ConfirmAsync("ISO keeps only one track",
+                        $"This disc has {multi.CdTracks.Count} tracks ({data} data, {audio} audio). An ISO can hold only the first data track: " +
+                        "CD music and the other tracks are left out, and games that check for their original CD usually report \"CD not found\".\n\n" +
+                        "For use in emulators, BIN/CUE keeps every track. Save as ISO anyway?", "Save ISO anyway", "Cancel"))
+                    return;
+            }
         }
         string suggested = Path.GetFileNameWithoutExtension(doc.FileName) + "." + format.Extension;
 

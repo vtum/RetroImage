@@ -205,7 +205,8 @@ public sealed class IsoDocument : VolumeDocument
     {
         get
         {
-            long size = EstimatedSize();
+            // Unchanged images are copied as they are; only a rebuild has a new size.
+            long size = NeedsRebuild ? EstimatedSize() : Source!.DataTrack.Frames * 2048L;
             string text = $"{size / 1_048_576.0:N1} MB of 700 MB CD" + (size > CdCapacity ? " — too large for a CD-R" : "");
             return (text, Math.Min(100, 100.0 * size / CdCapacity));
         }
