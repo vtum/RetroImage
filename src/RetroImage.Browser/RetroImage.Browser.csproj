@@ -4,6 +4,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>enable</Nullable>
     <OverrideHtmlAssetPlaceholders>true</OverrideHtmlAssetPlaceholders>
+    <!-- SkiaSharp/HarfBuzz are static native libraries that must be linked into dotnet.native.wasm.
+         Without a native relink the app hangs on the splash screen (SKImageInfo type initializer fails). -->
+    <WasmBuildNative>true</WasmBuildNative>
   </PropertyGroup>
 
   <ItemGroup>
