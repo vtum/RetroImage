@@ -167,7 +167,7 @@ public class IsoTests
 
         var image = OpticalImage.FromCue(cue, new Dictionary<string, ChunkedData> { ["GAME.BIN"] = ChunkedData.FromBytes(full) });
         Assert.Equal("BIN/CUE", image.SourceFormat);
-        Assert.Equal(2250, image.Data.SectorCount);
+        Assert.Equal(2250, image.DataTrack.Frames);
         var vol = IsoVolume.Open(image.Data);
         Assert.Equal(Pattern(70_000, 2), vol.ReadFile("/DATA/levels/Level one.map"));
         Assert.Equal(2, image.Tracks.Count);
