@@ -23,11 +23,18 @@ public sealed class FindingViewModel(Finding finding, IAsyncRelayCommand<RepairA
     public string Code => Finding.Code;
     public Severity Severity => Finding.Severity;
 
-    public string SeverityIcon => Finding.Severity switch
+    public string SeverityText => Finding.Severity switch
     {
-        Severity.Error => "⛔",
-        Severity.Warning => "⚠️",
-        _ => "ℹ️",
+        Severity.Error => "ERROR",
+        Severity.Warning => "WARNING",
+        _ => "INFO",
+    };
+
+    public string SeverityColor => Finding.Severity switch
+    {
+        Severity.Error => "#C42B1C",
+        Severity.Warning => "#9D5D00",
+        _ => "#0F6CBD",
     };
 
     public IReadOnlyList<RepairViewModel> Repairs { get; } = finding.Repairs.Select(r => new RepairViewModel(r, apply)).ToList();

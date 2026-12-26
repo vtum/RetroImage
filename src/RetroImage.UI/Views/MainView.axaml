@@ -128,10 +128,8 @@
                                 <DataGridTemplateColumn Header="Name" Width="2*" SortMemberPath="Name">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate DataType="vm:FileItemViewModel">
-                                            <StackPanel Orientation="Horizontal" Spacing="6" Margin="8,0" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Icon}" />
-                                                <TextBlock Text="{Binding Name}" />
-                                            </StackPanel>
+                                            <TextBlock Text="{Binding Name}" Margin="8,0" VerticalAlignment="Center"
+                                                       FontWeight="{Binding IsDirectory, Converter={x:Static vm:Converters.BoldIfTrue}}" />
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
@@ -179,7 +177,9 @@
                                     <Border Margin="0,0,0,6" Padding="10" CornerRadius="4" BorderThickness="1"
                                             BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}">
                                         <Grid ColumnDefinitions="Auto,*">
-                                            <TextBlock Text="{Binding SeverityIcon}" FontSize="16" Margin="0,0,10,0" VerticalAlignment="Top" />
+                                            <Border Background="{Binding SeverityColor}" CornerRadius="3" Padding="6,2" Margin="0,0,10,0" VerticalAlignment="Top" MinWidth="64">
+                                                <TextBlock Text="{Binding SeverityText}" Foreground="White" FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                            </Border>
                                             <StackPanel Grid.Column="1" Spacing="4">
                                                 <TextBlock Text="{Binding Message}" TextWrapping="Wrap" />
                                                 <StackPanel Orientation="Horizontal" Spacing="12" Opacity="0.65">
@@ -212,10 +212,10 @@
             <TabItem Header="Sectors">
                 <DockPanel Margin="12">
                     <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
-                        <Button Classes="tool" Content="⏮" Command="{Binding Sectors.FirstCommand}" ToolTip.Tip="First sector" />
+                        <Button Classes="tool" Content="First" Command="{Binding Sectors.FirstCommand}" ToolTip.Tip="First sector" />
                         <Button Classes="tool" Content="◀" Command="{Binding Sectors.PreviousCommand}" ToolTip.Tip="Previous sector" />
                         <Button Classes="tool" Content="▶" Command="{Binding Sectors.NextCommand}" ToolTip.Tip="Next sector" />
-                        <Button Classes="tool" Content="⏭" Command="{Binding Sectors.LastCommand}" ToolTip.Tip="Last sector" />
+                        <Button Classes="tool" Content="Last" Command="{Binding Sectors.LastCommand}" ToolTip.Tip="Last sector" />
                         <Border Classes="separator" />
                         <Button Classes="tool" Content="FAT" Command="{Binding Sectors.GoToFatCommand}" />
                         <Button Classes="tool" Content="Root dir" Command="{Binding Sectors.GoToRootCommand}" />

@@ -16,7 +16,6 @@ public sealed class FileItemViewModel(FatEntry entry)
     public string Name => Entry.Name;
     public string ShortName => Entry.ShortName;
     public bool IsDirectory => Entry.IsDirectory;
-    public string Icon => IsDirectory ? "📁" : "📄";
     public long SortSize => IsDirectory ? -1 : Entry.Size;
     public string SizeText => IsDirectory ? "<DIR>" : Entry.Size.ToString("N0");
     public DateTime SortModified => Entry.Modified ?? DateTime.MinValue;
